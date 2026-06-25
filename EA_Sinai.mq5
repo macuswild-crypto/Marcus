@@ -432,7 +432,7 @@ void ExecuteTrades(const ENUM_ORDER_TYPE type)
       return;
    }
 
-   //--- 2) Identify structural targets (with skip-logic)
+   //--- 2) Identify structural targets (TP zones on M15)
    double targets[];
    int targetCount = IdentifyTargets(isBuy, entryPrice, targets);
 
@@ -455,7 +455,7 @@ void ExecuteTrades(const ENUM_ORDER_TYPE type)
          " Entry=", DoubleToString(entryPrice,g_digits),
          " SL=", DoubleToString(slPrice,g_digits));
 
-   //--- 4) Open 3 trades, assigning skip-logic targets (2nd, 3rd, 4th)
+   //--- 4) Open 3 trades, assigning the nearest structural targets
    for(int t = 0; t < 3; t++)
    {
       double tp = 0.0;
@@ -609,8 +609,11 @@ double FindSwing(const bool isBuy)
 }
 
 //+------------------------------------------------------------------+
-//| Identify structural targets w/ skip-logic                        |
-//| Collects FVGs + swing highs/lows ahead, sorts, skips first       |
+//| Identify structural targets (TP zones)                           |
+//| TP zones are ALWAYS read from the 15-MINUTE (M15) timeframe, no   |
+//| matter which chart timeframe the EA runs on (1m, 5m, etc.).       |
+//| Collects swing highs/lows + FVGs ahead, sorts nearest-first, and  |
+//| takes the nearest three (no skip).                                |
 //+------------------------------------------------------------------+
 int IdentifyTargets(const bool isBuy, const double entry, double &outTargets[])
 {
@@ -618,15 +621,18 @@ int IdentifyTargets(const bool isBuy, const double entry, double &outTargets[])
    int rawCount = 0;
    ArrayResize(raw, 0);
 
-   //--- Collect swing-based structural targets across the scan range
+   //--- TP zones are computed on M15, independent of the chart timeframe
+   ENUM_TIMEFRAMES tpTf = PERIOD_M15;
+
+   //--- Collect swing-based structural targets across the scan range (M15)
    for(int i = 2; i <= InpTargetScan; i++)
    {
-      double h  = iHigh(_Symbol, _Period, i);
-      double l  = iLow(_Symbol,  _Period, i);
-      double hL = iHigh(_Symbol, _Period, i + 1);
-      double hR = iHigh(_Symbol, _Period, i - 1);
-      double lL = iLow(_Symbol,  _Period, i + 1);
-      double lR = iLow(_Symbol,  _Period, i - 1);
+      double h  = iHigh(_Symbol, tpTf, i);
+      double l  = iLow(_Symbol,  tpTf, i);
+      double hL = iHigh(_Symbol, tpTf, i + 1);
+      double hR = iHigh(_Symbol, tpTf, i - 1);
+      double lL = iLow(_Symbol,  tpTf, i + 1);
+      double lR = iLow(_Symbol,  tpTf, i - 1);
 
       if(isBuy)
       {
@@ -642,13 +648,13 @@ int IdentifyTargets(const bool isBuy, const double entry, double &outTargets[])
       }
    }
 
-   //--- Collect FVG-based targets across scan range
+   //--- Collect FVG-based targets across scan range (M15)
    for(int i = 1; i <= InpTargetScan; i++)
    {
-      double hPrev = iHigh(_Symbol, _Period, i + 1);
-      double lPrev = iLow(_Symbol,  _Period, i + 1);
-      double lNext = iLow(_Symbol,  _Period, i - 1);
-      double hNext = iHigh(_Symbol, _Period, i - 1);
+      double hPrev = iHigh(_Symbol, tpTf, i + 1);
+      double lPrev = iLow(_Symbol,  tpTf, i + 1);
+      double lNext = iLow(_Symbol,  tpTf, i - 1);
+      double hNext = iHigh(_Symbol, tpTf, i - 1);
 
       if(isBuy)
       {
@@ -673,14 +679,14 @@ int IdentifyTargets(const bool isBuy, const double entry, double &outTargets[])
    //--- Sort: ascending for buys (nearest above first), descending for sells
    SortTargets(raw, rawCount, isBuy);
 
-   //--- SKIP-LOGIC: skip the first target, take next three
+   //--- Take the NEAREST three structural levels (no skip)
    ArrayResize(outTargets, 0);
    int taken = 0;
-   for(int i = 1; i < rawCount && taken < 3; i++)
+   for(int i = 0; i < rawCount && taken < 3; i++)
    {
       ArrayResize(outTargets, taken + 1);
       outTargets[taken] = raw[i];
-      Print("Target ", taken+1, " (skip-logic) = ", DoubleToString(raw[i], g_digits));
+      Print("Target ", taken+1, " (nearest) = ", DoubleToString(raw[i], g_digits));
       taken++;
    }
 
