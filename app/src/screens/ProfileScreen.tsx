@@ -6,6 +6,7 @@ import { Card, SectionTitle } from '../components/ui';
 import { useTheme } from '../theme/ThemeContext';
 import { radius, spacing } from '../theme/colors';
 import { useAuth } from '../context/AuthContext';
+import { SCREEN_BACKGROUNDS } from '../assets/backgrounds';
 
 const Field: React.FC<{ icon: any; label: string; value: string; mono?: boolean }> = ({
   icon,
@@ -46,7 +47,7 @@ export const ProfileScreen: React.FC = () => {
   };
 
   return (
-    <Screen title="Profile" subtitle="ACCOUNT & CREDENTIALS" showMenu={false}>
+    <Screen title="Profile" subtitle="ACCOUNT & CREDENTIALS" showMenu={false} tone="red" background={SCREEN_BACKGROUNDS.profile}>
       {/* IDENTITY */}
       <Card gradient style={{ alignItems: 'center' }}>
         <View style={[styles.avatar, { borderColor: accentHex }]}>

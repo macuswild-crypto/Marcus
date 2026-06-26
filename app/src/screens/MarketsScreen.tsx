@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { Screen } from '../components/Screen';
-import { Pill, SectionTitle } from '../components/ui';
+import { Pill } from '../components/ui';
 import { useTheme } from '../theme/ThemeContext';
 import { radius, spacing } from '../theme/colors';
 import { SYMBOLS } from '../data/mock';
@@ -16,8 +16,9 @@ const TIMEFRAMES = [
   { label: '1D', value: 'D' },
 ];
 
-const buildChartHtml = (tvSymbol: string, interval: string, dark: boolean, accent: string) => {
-  const bg = dark ? '#0E1422' : '#FFFFFF';
+// Chart follows the PHONE's system theme: pure black (dark) or pure white (light).
+const buildChartHtml = (tvSymbol: string, interval: string, systemDark: boolean) => {
+  const bg = systemDark ? '#000000' : '#FFFFFF';
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -34,7 +35,7 @@ const buildChartHtml = (tvSymbol: string, interval: string, dark: boolean, accen
       "interval": "${interval}",
       "autosize": true,
       "timezone": "Etc/UTC",
-      "theme": "${dark ? 'dark' : 'light'}",
+      "theme": "${systemDark ? 'dark' : 'light'}",
       "style": "1",
       "locale": "en",
       "toolbar_bg": "${bg}",
@@ -51,18 +52,21 @@ const buildChartHtml = (tvSymbol: string, interval: string, dark: boolean, accen
 };
 
 export const MarketsScreen: React.FC = () => {
-  const { palette, isDark, accentHex } = useTheme();
+  const { palette } = useTheme();
+  const systemScheme = useColorScheme();
+  const systemDark = systemScheme !== 'light'; // default to dark if unknown
   const { symbol, setSymbol } = useBot();
   const [interval, setInterval] = useState('60');
 
   const active = SYMBOLS.find((s) => s.symbol === symbol) ?? SYMBOLS[0];
   const html = useMemo(
-    () => buildChartHtml(active.tv, interval, isDark, accentHex),
-    [active.tv, interval, isDark, accentHex],
+    () => buildChartHtml(active.tv, interval, systemDark),
+    [active.tv, interval, systemDark],
   );
+  const chartBg = systemDark ? '#000000' : '#FFFFFF';
 
   return (
-    <Screen title="Markets" subtitle="LIVE CHARTS" scroll={false}>
+    <Screen title="Markets" subtitle="LIVE CHARTS" scroll={false} tone="neutral">
       <View style={styles.container}>
         {/* Symbol selector */}
         <ScrollView
@@ -92,12 +96,12 @@ export const MarketsScreen: React.FC = () => {
         </View>
 
         {/* Chart */}
-        <View style={[styles.chartWrap, { borderColor: palette.border, backgroundColor: palette.surface }]}>
+        <View style={[styles.chartWrap, { borderColor: palette.border, backgroundColor: chartBg }]}>
           <WebView
-            key={`${active.tv}-${interval}-${isDark}`}
+            key={`${active.tv}-${interval}-${systemDark}`}
             originWhitelist={['*']}
             source={{ html }}
-            style={{ backgroundColor: palette.surface }}
+            style={{ backgroundColor: chartBg }}
             javaScriptEnabled
             domStorageEnabled
             startInLoadingState
@@ -106,7 +110,7 @@ export const MarketsScreen: React.FC = () => {
         </View>
 
         <Text style={[styles.note, { color: palette.textFaint }]}>
-          Charts powered by TradingView · ADX(14) study overlaid to match the bot's filter.
+          Charts follow your phone's light/dark setting · ADX(14) overlaid to match the bot.
         </Text>
       </View>
     </Screen>

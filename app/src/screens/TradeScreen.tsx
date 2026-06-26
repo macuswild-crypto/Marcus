@@ -9,6 +9,7 @@ import { radius, spacing } from '../theme/colors';
 import { useBot } from '../context/BotContext';
 import { RISK_INFO, RiskMode, SCANNER_HITS, SYMBOLS } from '../data/mock';
 import { HERO_IMAGE } from '../assets/heroImage';
+import { SCREEN_BACKGROUNDS } from '../assets/backgrounds';
 
 const RISKS: RiskMode[] = ['LOW', 'MEDIUM', 'HIGH', 'EDEN'];
 
@@ -23,7 +24,7 @@ export const TradeScreen: React.FC = () => {
   const statusColor = running ? palette.blue : palette.textFaint;
 
   return (
-    <Screen title="Sinai" subtitle="TRADING DESK">
+    <Screen title="Sinai" subtitle="TRADING DESK" tone="blue" background={SCREEN_BACKGROUNDS.trade}>
       {/* HERO */}
       <Card gradient padded={false} style={styles.hero}>
         <LinearGradient colors={palette.heroGradient} style={styles.heroInner}>

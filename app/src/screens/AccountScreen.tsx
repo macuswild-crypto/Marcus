@@ -8,6 +8,7 @@ import { radius, spacing } from '../theme/colors';
 import { useAuth } from '../context/AuthContext';
 import { useBot } from '../context/BotContext';
 import { EQUITY_CURVE } from '../data/mock';
+import { SCREEN_BACKGROUNDS } from '../assets/backgrounds';
 
 const money = (n: number) =>
   `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -27,7 +28,7 @@ export const AccountScreen: React.FC = () => {
   const range = max - min || 1;
 
   return (
-    <Screen title="Account" subtitle="PERFORMANCE">
+    <Screen title="Account" subtitle="PERFORMANCE" tone="blue" background={SCREEN_BACKGROUNDS.account}>
       {/* LINKED ACCOUNT */}
       <Card gradient>
         <View style={styles.acctTop}>

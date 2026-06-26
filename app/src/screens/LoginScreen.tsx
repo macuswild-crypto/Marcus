@@ -17,6 +17,8 @@ import { radius, spacing } from '../theme/colors';
 import { useAuth } from '../context/AuthContext';
 import { PrimaryButton } from '../components/ui';
 import { HERO_IMAGE } from '../assets/heroImage';
+import { Backdrop } from '../components/Backdrop';
+import { SCREEN_BACKGROUNDS } from '../assets/backgrounds';
 import { Image } from 'react-native';
 
 export const LoginScreen: React.FC = () => {
@@ -61,8 +63,10 @@ export const LoginScreen: React.FC = () => {
   ];
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <View style={styles.safe}>
+      <Backdrop image={SCREEN_BACKGROUNDS.login} tone="blue" />
+      <SafeAreaView style={[styles.safe, { backgroundColor: 'transparent' }]}>
+        <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           {/* Brand */}
           <LinearGradient colors={palette.heroGradient} style={styles.brand}>
@@ -164,8 +168,9 @@ export const LoginScreen: React.FC = () => {
             </Text>
           </View>
         </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </View>
   );
 };
 

@@ -83,6 +83,15 @@ export const lightPalette: Palette = {
 export const accentColor = (palette: Palette, accent: AccentName): string =>
   accent === 'red' ? palette.red : palette.blue;
 
+// Convert #RRGGBB to an rgba() string with the given alpha.
+export const hexToRgba = (hex: string, alpha: number): string => {
+  const h = hex.replace('#', '');
+  const r = parseInt(h.substring(0, 2), 16);
+  const g = parseInt(h.substring(2, 4), 16);
+  const b = parseInt(h.substring(4, 6), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+};
+
 export const spacing = {
   xs: 4,
   sm: 8,

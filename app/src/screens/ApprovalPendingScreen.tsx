@@ -8,13 +8,17 @@ import { radius, spacing } from '../theme/colors';
 import { useAuth } from '../context/AuthContext';
 import { PrimaryButton } from '../components/ui';
 import { HERO_IMAGE } from '../assets/heroImage';
+import { Backdrop } from '../components/Backdrop';
+import { SCREEN_BACKGROUNDS } from '../assets/backgrounds';
 
 export const ApprovalPendingScreen: React.FC = () => {
   const { palette, accentHex } = useTheme();
   const { user, signOut, approveSelf } = useAuth();
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]}>
+    <View style={styles.safe}>
+      <Backdrop image={SCREEN_BACKGROUNDS.login} tone="red" />
+      <SafeAreaView style={[styles.safe, { backgroundColor: 'transparent' }]}>
       <View style={styles.center}>
         <LinearGradient colors={palette.heroGradient} style={styles.badge}>
           <View style={[styles.emblem, { borderColor: accentHex }]}>
@@ -54,7 +58,8 @@ export const ApprovalPendingScreen: React.FC = () => {
           Log out
         </Text>
       </View>
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
   );
 };
 

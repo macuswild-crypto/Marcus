@@ -14,6 +14,7 @@ import { Screen } from '../components/Screen';
 import { useTheme } from '../theme/ThemeContext';
 import { radius, spacing } from '../theme/colors';
 import { ChatMessage, TEAM_MESSAGES } from '../data/mock';
+import { SCREEN_BACKGROUNDS } from '../assets/backgrounds';
 
 export const TeamScreen: React.FC = () => {
   const { palette, accentHex } = useTheme();
@@ -77,7 +78,7 @@ export const TeamScreen: React.FC = () => {
   };
 
   return (
-    <Screen title="Team" subtitle="SINAI DESK" scroll={false}>
+    <Screen title="Team" subtitle="SINAI DESK" scroll={false} tone="neutral" background={SCREEN_BACKGROUNDS.team}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
