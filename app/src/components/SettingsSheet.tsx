@@ -1,18 +1,24 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/ThemeContext';
 import { radius, spacing } from '../theme/colors';
 import { useAuth } from '../context/AuthContext';
+import { useMentor } from '../context/MentorContext';
+import { InvitationsModal } from './InvitationsModal';
 
 export const SettingsSheet: React.FC<{ visible: boolean; onClose: () => void }> = ({
   visible,
   onClose,
 }) => {
   const { palette, isDark, toggleMode, accent, setAccent, accentHex } = useTheme();
-  const { signOut } = useAuth();
+  const { signOut, user } = useAuth();
+  const { pendingCount } = useMentor();
+  const [invitesOpen, setInvitesOpen] = useState(false);
+  const isMentor = user?.role === 'MENTOR';
 
   return (
+    <>
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable
@@ -44,6 +50,30 @@ export const SettingsSheet: React.FC<{ visible: boolean; onClose: () => void }> 
             <AccentDot color={palette.red} active={accent === 'red'} onPress={() => setAccent('red')} label="Red" />
           </View>
 
+          {/* Mentor panel (mentors only) */}
+          {isMentor ? (
+            <>
+              <Text style={[styles.group, { color: palette.textMuted }]}>MENTOR</Text>
+              <Pressable
+                onPress={() => setInvitesOpen(true)}
+                style={({ pressed }) => [styles.mentorRow, { borderColor: palette.border, opacity: pressed ? 0.8 : 1 }]}
+              >
+                <View style={styles.rowLeft}>
+                  <Ionicons name="people" size={20} color={accentHex} />
+                  <Text style={[styles.rowLabel, { color: palette.text }]}>Invitations & approvals</Text>
+                </View>
+                <View style={styles.mentorRight}>
+                  {pendingCount > 0 ? (
+                    <View style={[styles.countBadge, { backgroundColor: palette.red }]}>
+                      <Text style={styles.countText}>{pendingCount}</Text>
+                    </View>
+                  ) : null}
+                  <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                </View>
+              </Pressable>
+            </>
+          ) : null}
+
           {/* Logout */}
           <Pressable
             onPress={() => {
@@ -61,6 +91,8 @@ export const SettingsSheet: React.FC<{ visible: boolean; onClose: () => void }> 
         </Pressable>
       </Pressable>
     </Modal>
+    <InvitationsModal visible={invitesOpen} onClose={() => setInvitesOpen(false)} />
+    </>
   );
 };
 
@@ -135,4 +167,16 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   logoutText: { fontSize: 16, fontWeight: '800' },
+  mentorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+  },
+  mentorRight: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  countBadge: { minWidth: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  countText: { color: '#fff', fontWeight: '800', fontSize: 12 },
 });

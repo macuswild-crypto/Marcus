@@ -1,19 +1,36 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+export type UserRole = 'MENTOR' | 'MEMBER';
+export type UserStatus = 'APPROVED' | 'PENDING';
+
 export interface UserProfile {
   name: string;
   login: string; // MT5 account number
   server: string; // MT5 broker server
   accountType: 'LIVE' | 'DEMO';
+  role: UserRole;
+  status: UserStatus;
+  inviteCode?: string;
+}
+
+interface SignInArgs {
+  login: string;
+  password: string;
+  server: string;
+  accountType: 'LIVE' | 'DEMO';
+  name?: string;
+  role: UserRole;
+  inviteCode?: string;
 }
 
 interface AuthState {
   user: UserProfile | null;
   ready: boolean;
-  signIn: (creds: { login: string; password: string; server: string; accountType: 'LIVE' | 'DEMO'; name?: string }) => Promise<void>;
+  signIn: (creds: SignInArgs) => Promise<void>;
   signOut: () => void;
   updateProfile: (patch: Partial<UserProfile>) => void;
+  approveSelf: () => void; // demo-only: simulates the mentor approving you
 }
 
 const AuthContext = createContext<AuthState | undefined>(undefined);
@@ -42,14 +59,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signIn: AuthState['signIn'] = async (creds) => {
-    // Phase 1: front-end only. The password is NEVER persisted on device here.
-    // In production this call hits the backend, which securely stores the
-    // encrypted MT5 credentials on the VPS and returns a session token.
+    // Phase 1 (Option A): front-end only. The password is NEVER persisted here.
+    // Mentors are auto-approved. Members start PENDING until the mentor approves
+    // them — in the real (Phase 2) backend this approval happens server-side and
+    // gates access across every device.
     const profile: UserProfile = {
       name: creds.name?.trim() || `Trader ${creds.login}`,
       login: creds.login,
       server: creds.server,
       accountType: creds.accountType,
+      role: creds.role,
+      status: creds.role === 'MENTOR' ? 'APPROVED' : 'PENDING',
+      inviteCode: creds.inviteCode,
     };
     setUser(profile);
     persist(profile);
@@ -69,8 +90,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   };
 
+  const approveSelf = () => updateProfile({ status: 'APPROVED' });
+
   return (
-    <AuthContext.Provider value={{ user, ready, signIn, signOut, updateProfile }}>
+    <AuthContext.Provider value={{ user, ready, signIn, signOut, updateProfile, approveSelf }}>
       {children}
     </AuthContext.Provider>
   );

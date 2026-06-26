@@ -28,16 +28,30 @@ export const LoginScreen: React.FC = () => {
   const [password, setPassword] = useState('');
   const [server, setServer] = useState('');
   const [accountType, setAccountType] = useState<'LIVE' | 'DEMO'>('DEMO');
+  const [role, setRole] = useState<'MEMBER' | 'MENTOR'>('MEMBER');
+  const [inviteCode, setInviteCode] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const valid = login.trim().length > 0 && password.length > 0 && server.trim().length > 0;
+  const valid =
+    login.trim().length > 0 &&
+    password.length > 0 &&
+    server.trim().length > 0 &&
+    (role === 'MENTOR' || inviteCode.trim().length > 0);
 
   const submit = async () => {
     if (!valid) return;
     setLoading(true);
     await new Promise((r) => setTimeout(r, 700)); // simulated link to VPS
-    await signIn({ login: login.trim(), password, server: server.trim(), accountType, name });
+    await signIn({
+      login: login.trim(),
+      password,
+      server: server.trim(),
+      accountType,
+      name,
+      role,
+      inviteCode: inviteCode.trim() || undefined,
+    });
     setLoading(false);
   };
 
@@ -65,11 +79,36 @@ export const LoginScreen: React.FC = () => {
 
           <Text style={[styles.heading, { color: palette.text }]}>Link your MT5 account</Text>
 
+          {/* Role: member vs mentor */}
+          <View style={styles.typeRow}>
+            {(['MEMBER', 'MENTOR'] as const).map((r) => {
+              const active = role === r;
+              return (
+                <Pressable
+                  key={r}
+                  onPress={() => setRole(r)}
+                  style={[
+                    styles.typeBtn,
+                    { backgroundColor: active ? accentHex : palette.surface, borderColor: active ? accentHex : palette.border },
+                  ]}
+                >
+                  <Ionicons
+                    name={r === 'MENTOR' ? 'shield-checkmark' : 'person'}
+                    size={16}
+                    color={active ? '#fff' : palette.textMuted}
+                  />
+                  <Text style={{ color: active ? '#fff' : palette.textMuted, fontWeight: '800', marginLeft: 6 }}>
+                    {r === 'MENTOR' ? 'Mentor' : 'Member'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
           {/* Account type */}
           <View style={styles.typeRow}>
             {(['DEMO', 'LIVE'] as const).map((t) => {
               const active = accountType === t;
-              const tint = t === 'LIVE' ? palette.blue : palette.textMuted;
               return (
                 <Pressable
                   key={t}
@@ -86,6 +125,17 @@ export const LoginScreen: React.FC = () => {
               );
             })}
           </View>
+
+          {role === 'MEMBER' ? (
+            <TextInput
+              value={inviteCode}
+              onChangeText={setInviteCode}
+              placeholder="Invite code from your mentor"
+              placeholderTextColor={palette.textFaint}
+              autoCapitalize="characters"
+              style={inputStyle}
+            />
+          ) : null}
 
           <TextInput value={name} onChangeText={setName} placeholder="Display name (optional)" placeholderTextColor={palette.textFaint} style={inputStyle} />
           <TextInput value={login} onChangeText={setLogin} placeholder="MT5 account number" placeholderTextColor={palette.textFaint} keyboardType="number-pad" style={inputStyle} />
@@ -133,7 +183,7 @@ const styles = StyleSheet.create({
   brandTag: { color: 'rgba(255,255,255,0.7)', fontSize: 13, fontWeight: '600', marginTop: 4 },
   heading: { fontSize: 20, fontWeight: '900', marginBottom: spacing.lg },
   typeRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md },
-  typeBtn: { flex: 1, height: 48, borderRadius: radius.md, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  typeBtn: { flex: 1, height: 48, borderRadius: radius.md, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   input: { height: 54, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: spacing.lg, fontSize: 15, fontWeight: '600', marginBottom: spacing.md },
   passWrap: { flexDirection: 'row', alignItems: 'center', position: 'relative' },
   eye: { position: 'absolute', right: spacing.lg },

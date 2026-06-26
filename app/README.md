@@ -1,64 +1,74 @@
 # Sinai — Trading Bot Control App
 
 A premium Android app (React Native / Expo) that acts as the control panel for the
-**EA_Sinai** MetaTrader 5 Expert Advisor. View your bot, switch the symbol it trades,
-change risk management, turn the bot on/off, run a chart scanner, track account growth,
-and chat with the team — all from your phone.
+**EA_Sinai** MetaTrader 5 Expert Advisor.
 
-> **Phase 1 (this build):** the complete app UI with realistic sample data.
-> The bot controls and figures are not yet wired to a live MT5 account — that is
-> Phase 2 (backend + VPS bridge), described in the roadmap below.
+> **Phase 1 (this build):** the complete app experience on realistic sample data, plus the
+> **mentor / invitation / approval flow (Option A — front-end)**. Live MT5/VPS trading and
+> real cross-device approval are Phase 2 (backend), described in the roadmap below.
 
 ---
 
 ## Features
 
-- **Trade tab** — centered brand emblem (drop in your own image), bot ON/OFF switch,
-  symbol picker, risk selector (Low / Medium / High / Eden), a live-style **chart scanner**
-  with strength bars, and your open trades.
-- **Account tab** — linked MT5 account, equity, an account-growth chart, and summary stats.
-- **Team tab** — an in-app group chat (no external Telegram/links) with a message composer.
-- **Profile tab** — your name, MT5 login/server, account type, and VPS connection status.
-- **Settings** — tap the menu (☰) on the top left to switch dark/light mode, change the
-  accent color (blue / red), or log out.
-- **Login** — connect with your MT5 account number, server, and password; choose **Live** or **Demo/Paper**.
+- **Trade tab** — centered brand emblem (your image), bot ON/OFF, symbol picker, risk
+  selector (Low / Medium / High / Eden), live-style chart scanner, open trades.
+- **Markets tab** — real interactive **TradingView charts** for each pair, with timeframe
+  switching and an ADX(14) study overlaid to match the bot.
+- **Account tab** — linked MT5 account, equity, account-growth chart, summary stats.
+- **Team tab** — in-app group chat with composer.
+- **Profile tab** — name, MT5 login/server, account type, VPS status.
+- **Mentor / Invitations** — mentors get an invite code to share, plus an approvals panel to
+  **Approve / Reject** people. Members land on a **"Waiting for approval"** screen and the app
+  unlocks once approved. (Open it from the ☰ menu when signed in as a Mentor.)
+- **Settings (☰)** — dark/light mode, accent color (blue / red), logout.
+- **Login** — Member vs Mentor, MT5 number/server/password, Live vs Demo/Paper, invite code.
 
-**Colors:** blue, red, black, and white throughout. Profit is shown in blue, loss in red.
+**Symbols:** Gold, Silver, Bitcoin, US30, US100, US500, Germany 40 (DAX).
+**Colors:** blue / red / black / white. Profit = blue, loss = red.
+
+### Try the mentor flow
+- Log in as **Mentor** → open ☰ → **Invitations & approvals** to share a code and approve people.
+- Log in as **Member** with any invite code → see the approval-lock screen → tap
+  *Simulate mentor approval (demo)* to unlock (this becomes automatic in Phase 2).
 
 ---
 
-## Run it on your Android phone (fastest way)
+## 1) Add your centerpiece image (do this first)
 
-You do **not** need Android Studio to preview it.
-
-1. Install **Expo Go** from the Google Play Store on your phone.
-2. On a computer, from this folder:
-   ```bash
-   cd app
-   npm install
-   npx expo start
-   ```
-3. Scan the QR code shown in the terminal with the Expo Go app. The app opens live on your phone.
-
-## Build a real installable APK
-
-Uses Expo's free cloud build service (EAS):
-```bash
-cd app
-npm install -g eas-cli
-eas login
-eas build -p android --profile preview
-```
-EAS returns a link to download the `.apk` you can install on any Android device.
-
-## Use your own centerpiece image
-
-1. Put your image file in `app/assets/` (e.g. `app/assets/hero.png`).
-2. In `app/src/assets/heroImage.ts`, change the export to:
+1. Save your image into `app/assets/` as `hero.png` (e.g. the King of Kings artwork).
+2. Open `app/src/assets/heroImage.ts` and change the export to:
    ```ts
    export const HERO_IMAGE = require('../../assets/hero.png');
    ```
-That image then shows on the Login and Trade screens.
+That image then appears on Login, the Trade hero, and the approval screen.
+
+> Tip: for the app icon, also replace `app/assets/icon.png` with a square version of the image.
+
+## 2) Build the installable APK
+
+This uses Expo's **free** cloud build (no Android Studio needed). It runs under *your* Expo
+account, which is why you run it yourself:
+
+```bash
+cd app
+npm install
+npm install -g eas-cli
+eas login                 # create a free Expo account if you don't have one
+eas build -p android --profile preview
+```
+
+When it finishes (~10–15 min), EAS prints a **link to download the `.apk`**. Open that link on
+your Android phone and install it. Share the same link with anyone you invite.
+
+## Preview instantly (no build) while developing
+
+```bash
+cd app
+npm install
+npx expo start
+```
+Install **Expo Go** from the Play Store and scan the QR code to see the app live on your phone.
 
 ---
 
@@ -66,39 +76,37 @@ That image then shows on the Login and Trade screens.
 
 ```
 app/
-  App.tsx                     # providers + auth gate + navigation
+  App.tsx                       # providers + auth gate + approval gate + navigation
+  eas.json                      # APK / app-bundle build profiles
   src/
-    theme/                    # colors + dark/light + accent (persisted)
-    context/                  # AuthContext (login), BotContext (bot state)
-    components/               # Card, buttons, header, settings sheet, screen wrapper
-    screens/                  # Login, Trade, Account, Team, Profile
-    navigation/Tabs.tsx       # bottom tab bar
-    data/mock.ts              # sample data (replaced by live data in Phase 2)
-    assets/heroImage.ts       # where you plug in your image
+    theme/                      # colors + dark/light + accent (persisted)
+    context/                    # Auth (login + role + approval), Bot, Mentor
+    components/                 # Card, header, settings sheet, invitations modal, screen
+    screens/                    # Login, Trade, Markets, Account, Team, Profile, ApprovalPending
+    navigation/Tabs.tsx         # bottom tab bar
+    data/mock.ts                # sample data (replaced by live data in Phase 2)
+    assets/heroImage.ts         # where you plug in your image
 ```
 
 ---
 
-## Roadmap — wiring it to live trading (Phase 2+)
+## Roadmap — going live (Phase 2)
 
-The app currently runs on sample data. To make the buttons actually control your bot:
+The app runs on sample data and the approval flow is front-end only. To make it real:
 
-1. **Backend service** (Node/Python) with secure login. Stores each user's desired state
-   (on/off, symbol, risk) and relays it. Each account is isolated and authenticated, so no
-   one can access another person's bot.
+1. **Backend** (secure login, per-user accounts). Stores each user's desired bot state and
+   their **approval status** server-side, so a mentor approving on their phone unlocks the
+   member on *their* phone. Each account is isolated and authenticated.
 2. **VPS** running MetaTrader 5 + `EA_Sinai.mq5` 24/7.
-3. **EA bridge** — extend the EA to read its control state and write status/trades/balance
-   back through a shared channel (file or HTTP), so the app reflects and controls the live bot.
-4. **Live data** — replace `src/data/mock.ts` with calls to the backend for real balance,
-   equity, open trades, and account growth.
-5. **Scanner** — run the same ADX + EMA-cross + RSI-cross logic across the watchlist on the
-   VPS and surface matches in the app.
+3. **EA bridge** — the EA reads its control state (on/off, symbol, risk) and writes
+   status/trades/balance back, so the app reflects and controls the live bot.
+4. **Live data** — replace `src/data/mock.ts` with backend calls for real balance, equity,
+   open trades, and growth.
+5. **Scanner** — run the ADX + EMA-cross + RSI-cross logic across the watchlist on the VPS.
 
 ### Security note
-A user's MT5 password is **never** stored on the device. In production it is sent once over
-an encrypted connection to the backend, which links the account on the VPS. This app handles
-real trading credentials, so the backend must use proper encryption, per-user isolation, and
-authentication.
+A user's MT5 password is **never** stored on the device. In production it is sent once over an
+encrypted connection to the backend, which links the account on the VPS.
 
 > **No tool can guarantee profits.** The scanner surfaces setups that match the strategy; it
 > does not promise returns. Trading involves risk.

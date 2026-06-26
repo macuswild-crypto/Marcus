@@ -6,8 +6,10 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { BotProvider } from './src/context/BotContext';
+import { MentorProvider } from './src/context/MentorContext';
 import { Tabs } from './src/navigation/Tabs';
 import { LoginScreen } from './src/screens/LoginScreen';
+import { ApprovalPendingScreen } from './src/screens/ApprovalPendingScreen';
 
 const Root: React.FC = () => {
   const { palette, isDark } = useTheme();
@@ -33,15 +35,23 @@ const Root: React.FC = () => {
     },
   };
 
+  const pendingApproval = user && user.role === 'MEMBER' && user.status === 'PENDING';
+
   return (
     <NavigationContainer theme={navTheme}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
-      {user ? (
-        <BotProvider>
-          <Tabs />
-        </BotProvider>
-      ) : (
+      {!user ? (
         <LoginScreen />
+      ) : pendingApproval ? (
+        <MentorProvider>
+          <ApprovalPendingScreen />
+        </MentorProvider>
+      ) : (
+        <MentorProvider>
+          <BotProvider>
+            <Tabs />
+          </BotProvider>
+        </MentorProvider>
       )}
     </NavigationContainer>
   );
