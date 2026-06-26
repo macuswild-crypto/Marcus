@@ -3,6 +3,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/ThemeContext';
 import { TradeScreen } from '../screens/TradeScreen';
+import { MarketsScreen } from '../screens/MarketsScreen';
 import { AccountScreen } from '../screens/AccountScreen';
 import { TeamScreen } from '../screens/TeamScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
@@ -13,6 +14,7 @@ type IconName = keyof typeof Ionicons.glyphMap;
 
 const ICONS: Record<string, { on: IconName; off: IconName }> = {
   Trade: { on: 'stats-chart', off: 'stats-chart-outline' },
+  Markets: { on: 'pulse', off: 'pulse-outline' },
   Account: { on: 'wallet', off: 'wallet-outline' },
   Team: { on: 'chatbubbles', off: 'chatbubbles-outline' },
   Profile: { on: 'person', off: 'person-outline' },
@@ -41,6 +43,7 @@ export const Tabs: React.FC = () => {
       })}
     >
       <Tab.Screen name="Trade" component={TradeScreen} />
+      <Tab.Screen name="Markets" component={MarketsScreen} />
       <Tab.Screen name="Account" component={AccountScreen} />
       <Tab.Screen name="Team" component={TeamScreen} />
       <Tab.Screen name="Profile" component={ProfileScreen} />

@@ -4,8 +4,9 @@
 export type RiskMode = 'LOW' | 'MEDIUM' | 'HIGH' | 'EDEN';
 
 export interface SymbolOption {
-  symbol: string;
-  label: string;
+  symbol: string; // broker / MT5 symbol the bot trades
+  label: string; // friendly name
+  tv: string; // TradingView symbol for the chart widget
 }
 
 export interface Trade {
@@ -43,13 +44,13 @@ export interface EquityPoint {
 }
 
 export const SYMBOLS: SymbolOption[] = [
-  { symbol: 'XAUUSD', label: 'Gold' },
-  { symbol: 'EURUSD', label: 'Euro / Dollar' },
-  { symbol: 'GBPUSD', label: 'Pound / Dollar' },
-  { symbol: 'USDJPY', label: 'Dollar / Yen' },
-  { symbol: 'BTCUSD', label: 'Bitcoin' },
-  { symbol: 'US30', label: 'Dow Jones' },
-  { symbol: 'NAS100', label: 'Nasdaq 100' },
+  { symbol: 'XAUUSD', label: 'Gold', tv: 'TVC:GOLD' },
+  { symbol: 'XAGUSD', label: 'Silver', tv: 'TVC:SILVER' },
+  { symbol: 'BTCUSD', label: 'Bitcoin', tv: 'BITSTAMP:BTCUSD' },
+  { symbol: 'US30', label: 'US30 · Dow Jones', tv: 'TVC:DJI' },
+  { symbol: 'US100', label: 'US100 · Nasdaq', tv: 'TVC:NDX' },
+  { symbol: 'US500', label: 'US500 · S&P 500', tv: 'TVC:SPX' },
+  { symbol: 'GER40', label: 'Germany 40 · DAX', tv: 'XETR:DAX' },
 ];
 
 export const RISK_INFO: Record<RiskMode, { label: string; detail: string }> = {
@@ -72,12 +73,12 @@ export const OPEN_TRADES: Trade[] = [
   },
   {
     id: 't2',
-    symbol: 'EURUSD',
+    symbol: 'US100',
     side: 'SELL',
     lots: 0.6,
-    entry: 1.0842,
-    current: 1.0835,
-    pnl: 42.0,
+    entry: 18420.0,
+    current: 18388.0,
+    pnl: 192.0,
     openedAt: '10:15',
   },
   {
@@ -95,8 +96,8 @@ export const OPEN_TRADES: Trade[] = [
 export const SCANNER_HITS: ScannerHit[] = [
   { symbol: 'XAUUSD', signal: 'BUY', adx: 31.4, strength: 88, timeframe: 'M15' },
   { symbol: 'US30', signal: 'BUY', adx: 27.9, strength: 74, timeframe: 'H1' },
-  { symbol: 'GBPUSD', signal: 'SELL', adx: 26.2, strength: 69, timeframe: 'M30' },
-  { symbol: 'NAS100', signal: 'SELL', adx: 25.6, strength: 61, timeframe: 'M15' },
+  { symbol: 'GER40', signal: 'SELL', adx: 26.2, strength: 69, timeframe: 'M30' },
+  { symbol: 'US500', signal: 'SELL', adx: 25.6, strength: 61, timeframe: 'M15' },
 ];
 
 export const EQUITY_CURVE: EquityPoint[] = [
