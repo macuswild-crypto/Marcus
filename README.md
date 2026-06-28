@@ -146,6 +146,30 @@ testing. On Android, the same commands work inside the **Termux** app.
 
 ---
 
+## Backtesting
+
+Replay the exact strategy over recent history to see how it would have done:
+
+```bash
+# Last 10 days (default), most-faithful 15-minute outcome simulation
+python -m bot.backtest
+
+# Longer sample. Free 15m data is only ~60 days, so for a wider window set
+# the outcome timeframe to 1h (coarser, more pessimistic on ambiguous candles)
+BACKTEST_DAYS=170 SIM_TIMEFRAME=1h python -m bot.backtest
+```
+
+It prints a day-by-day won/lost breakdown plus a summary (win rate, days
+won/lost, TP1/TP2/TP3 hit counts, total R).
+
+> **Read results with care.** This uses free Yahoo data (gold/silver = futures,
+> not your broker's spot), can't know intrabar order (a single candle that spans
+> both a TP and the stop is scored as a stop = worst case), and ignores
+> spread/commission/slippage. Treat it as a rough sanity check — the definitive
+> test is MT5's Strategy Tester with your broker's quality data.
+
+---
+
 ## Project layout
 
 ```
@@ -157,6 +181,7 @@ bot/
   data.py         free Yahoo Finance OHLC + 4H resampling
   notify.py       Telegram delivery (falls back to stdout)
   main.py         orchestration, config, per-candle de-duplication
+  backtest.py     walk-forward backtest of the full strategy
 .github/workflows/signals.yml   free scheduled run (cron every 5 min)
 requirements.txt
 ```
