@@ -9,7 +9,12 @@ name: Marcus Signals
 on:
   schedule:
     - cron: "*/5 * * * *"   # every 5 minutes
-  workflow_dispatch: {}       # allow manual "Run workflow" from the Actions tab
+  workflow_dispatch:        # manual "Run workflow" from the Actions tab
+    inputs:
+      test_ping:
+        description: "Send a test 'Marcus is live' message to confirm Telegram works"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -67,6 +72,8 @@ jobs:
           BUFFER_PCT: "0.0"
           # --- Follow-up alerts ---
           TRACK_TRADES: "true"      # alert when TP1/TP2/TP3 or the SL is reached
+          # Send a one-off test message when you tick "test_ping" on a manual run
+          SEND_TEST_PING: ${{ github.event.inputs.test_ping }}
         run: python -m bot.main
 
       - name: Save state

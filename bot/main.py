@@ -23,6 +23,8 @@ Configuration (all optional, via environment variables):
     TARGET_SCAN          50      (M15 candles scanned for take-profit targets)
     BUFFER_PCT           0.0     (cushion beyond SL/TP, as fraction of price)
     TRACK_TRADES         "true"  (alert when TP1/2/3 or SL is reached)
+    TRADE_MAX_AGE_HOURS  48      (stop tracking a trade after this many hours)
+    SEND_TEST_PING       "false" (set true for a one-off "Marcus is live" message)
     TELEGRAM_BOT_TOKEN   -
     TELEGRAM_CHAT_ID     -
 """
@@ -31,6 +33,8 @@ from __future__ import annotations
 
 import json
 import os
+
+import pandas as pd
 
 from . import data, levels, monitor, strategy
 from .notify import send_telegram
@@ -224,18 +228,27 @@ def process_symbol(symbol, label, tf, cfg, state) -> None:
 
     # ---- 1) Manage an open trade: alert on TP/SL hits ----
     if cfg["track_trades"] and st.get("trade"):
-        try:
-            df_hits = data.fetch_ohlc(symbol, cfg["target_tf"])
-            new_events, closed = monitor.check_trade_hits(st["trade"], df_hits)
-            for ev in new_events:
-                send_telegram(format_hit(label, symbol, st["trade"], ev))
-                st["trade"].setdefault("hits", []).append(ev)
-                print(f"[{label}] >>> {ev} HIT alert sent <<<")
-            if closed:
-                print(f"[{label}] trade closed (SL or final TP reached).")
-                st.pop("trade", None)
-        except Exception as exc:
-            print(f"[{label}] hit-check error: {exc}")
+        tr = st["trade"]
+        age = pd.Timestamp.utcnow().tz_localize(None) - pd.Timestamp(tr["entry_time"])
+        if age > pd.Timedelta(hours=cfg["trade_max_age_h"]):
+            print(f"[{label}] dropping stale trade tracking (age {age}).")
+            st.pop("trade", None)
+        else:
+            try:
+                df_hits = data.fetch_ohlc(symbol, cfg["target_tf"])
+                new_events, closed = monitor.check_trade_hits(tr, df_hits)
+                for ev in new_events:
+                    send_telegram(format_hit(label, symbol, tr, ev))
+                    tr.setdefault("hits", []).append(ev)
+                    print(f"[{label}] >>> {ev} HIT alert sent <<<")
+                # Once TP1 banks, mark breakeven (runners can't lose now).
+                if "TP1" in tr.get("hits", []):
+                    tr["be"] = True
+                if closed:
+                    print(f"[{label}] trade closed (SL before TP1, or final TP).")
+                    st.pop("trade", None)
+            except Exception as exc:
+                print(f"[{label}] hit-check error: {exc}")
 
     # ---- direction gating for a confirmed signal ----
     direction, blocked = _apply_bias(sig["direction"], bias, cfg)
@@ -295,9 +308,18 @@ def main() -> None:
         "target_scan": _env_int("TARGET_SCAN", 50),
         "buffer_pct": _env_float("BUFFER_PCT", 0.0),
         "track_trades": _env_bool("TRACK_TRADES", True),
+        "trade_max_age_h": _env_int("TRADE_MAX_AGE_HOURS", 48),
     }
     tf = os.environ.get("SIGNAL_TIMEFRAME", "5m").strip()
     symbols = _parse_symbols(os.environ.get("SYMBOLS", DEFAULT_SYMBOLS))
+
+    # Optional one-off connectivity check (set SEND_TEST_PING=true).
+    if _env_bool("SEND_TEST_PING", False):
+        ok = send_telegram(
+            "\u2705 <b>Marcus is live</b> — your alert bot is connected and running. "
+            "You'll get BUY/SELL signals with stop loss + 3 take profits, plus TP/SL hit alerts."
+        )
+        print(f"Test ping {'sent' if ok else 'logged (no Telegram creds)'}.")
 
     print(
         f"=== Marcus scanner === TF={tf} symbols={[s for s, _ in symbols]} "

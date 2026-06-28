@@ -51,9 +51,15 @@ def check_trade_hits(trade: dict, df_hits: pd.DataFrame):
             if tag not in already:
                 new_events.append(tag)
 
-    sl_reached = (low <= stop) if is_buy else (high >= stop)
-    if sl_reached and "SL" not in already:
-        new_events.append("SL")
+    # Breakeven rule: once TP1 prints, the runners move to breakeven, so the
+    # original stop can only cause a real loss if it is hit BEFORE TP1. After
+    # TP1 we stop watching the stop entirely (you're at breakeven / in profit).
+    tp1_reached = (1 in reached_tps) or ("TP1" in already)
+    sl_reached = False
+    if not tp1_reached:
+        sl_reached = (low <= stop) if is_buy else (high >= stop)
+        if sl_reached and "SL" not in already:
+            new_events.append("SL")
 
     closed = sl_reached or (3 in reached_tps)
     return new_events, closed
