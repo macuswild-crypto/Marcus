@@ -35,6 +35,18 @@ A confirmed signal sends you a Telegram message with:
 > The stop loss is measured on your signal timeframe; the take-profit targets are
 > read from the **M15** chart, exactly like the EA.
 
+### The three kinds of alert you'll get
+All of them arrive through the same bot, so they all make the same loud
+notification on your phone:
+
+1. 🟡 **"Setup forming" heads-up** — an *early warning* when a trade looks likely
+   (trend building, crossover about to happen) so you can get ready. **Not
+   confirmed** — wait for the entry alert.
+2. 🟢/🔴 **Entry signal** — the confirmed BUY/SELL with Entry, Stop Loss and the
+   three Take Profits.
+3. 🎯/🛑 **TP / SL hit** — after an entry, the bot keeps watching that trade and
+   pings you the instant price reaches **TP1, TP2, TP3 or the Stop Loss**.
+
 ### What's different (and why)
 - **Data source:** free Yahoo Finance. Gold/Silver use the **futures** symbols
   `GC=F` / `SI=F` (Yahoo's spot `XAUUSD=X`/`XAGUSD=X` return no data). Futures
@@ -113,6 +125,11 @@ the EA_Sinai values:
 | `SWING_LOOKBACK` | `20` | candles scanned for the stop-loss swing |
 | `TARGET_SCAN` | `50` | M15 candles scanned for take-profit targets |
 | `BUFFER_PCT` | `0.0` | cushion beyond SL/TP, as a fraction of price (e.g. `0.0005` = 0.05%) |
+| `TRACK_TRADES` | `true` | alert when TP1/TP2/TP3 or the stop loss is reached |
+| `WATCH_ALERTS` | `true` | send early "setup forming" heads-up alerts |
+| `WATCH_ADX_FACTOR` | `0.85` | ADX must exceed `threshold × this` for a heads-up |
+| `WATCH_EMA_PCT` | `0.0015` | price within this fraction of EMA counts as "near" |
+| `WATCH_RSI_GAP` | `3.0` | RSI within this of its signal counts as "near" |
 
 > **Tip:** if your MT5 broker's server day doesn't start at 00:00 UTC, set
 > `BIAS_TZ_OFFSET_HOURS` so the 4H bias candle matches what EA_Sinai sees.
@@ -142,8 +159,9 @@ testing. On Android, the same commands work inside the **Termux** app.
 ```
 bot/
   indicators.py   EMA, Wilder RSI, RSI signal SMA, Wilder ADX (match MT5)
-  strategy.py     simultaneous-crossover signal + daily 4H bias
+  strategy.py     simultaneous-crossover signal + forming-setup watch + 4H bias
   levels.py       structural stop loss (FVG/swing) + 3 take profits (M15)
+  monitor.py      tracks an open trade and detects TP/SL hits
   data.py         free Yahoo Finance OHLC + 4H resampling
   notify.py       Telegram delivery (falls back to stdout)
   main.py         orchestration, config, per-candle de-duplication

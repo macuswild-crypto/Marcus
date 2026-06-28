@@ -65,6 +65,12 @@ jobs:
           SWING_LOOKBACK: "20"
           TARGET_SCAN: "50"
           BUFFER_PCT: "0.0"
+          # --- Follow-up alerts ---
+          TRACK_TRADES: "true"      # alert when TP1/TP2/TP3 or the SL is reached
+          WATCH_ALERTS: "true"      # early "setup forming" heads-up alerts
+          WATCH_ADX_FACTOR: "0.85"
+          WATCH_EMA_PCT: "0.0015"
+          WATCH_RSI_GAP: "3.0"
         run: python -m bot.main
 
       - name: Save state

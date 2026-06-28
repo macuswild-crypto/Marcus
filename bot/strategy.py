@@ -88,6 +88,58 @@ def evaluate_signal(indf: pd.DataFrame, adx_threshold: float) -> dict:
         "rsi_cross_up": rsi_cross_up,
         "rsi_cross_down": rsi_cross_down,
         "bar_time": now.name.strftime("%Y-%m-%d %H:%M"),
+        "bar_ts": now.name,
+    }
+
+
+def evaluate_watch(indf: pd.DataFrame, adx_threshold: float, cfg: dict) -> dict:
+    """Early-warning detector for a setup that is *forming* but not confirmed.
+
+    Fires when the trend is building (ADX near/above threshold), one leg of the
+    entry is already in place, and the other leg's crossover is imminent:
+      - price already above EMA and RSI is just below its signal and rising, or
+      - RSI already above its signal and price is hovering just under the EMA.
+    The mirror conditions apply for a forming SELL. This is a heads-up only.
+    """
+    now = indf.iloc[-1]
+    prev = indf.iloc[-2]
+
+    close_now, close_prev = float(now["close"]), float(prev["close"])
+    ema_now = float(now["ema"])
+    rsi_now, rsi_prev = float(now["rsi"]), float(prev["rsi"])
+    sig_now = float(now["rsi_sig"])
+    adx_now = float(now["adx"])
+
+    adx_soft = adx_now > adx_threshold * cfg["watch_adx_factor"]
+    ema_gap = abs(close_now - ema_now) / ema_now if ema_now else 1.0
+    rsi_gap = abs(rsi_now - sig_now)
+    near_ema = ema_gap <= cfg["watch_ema_pct"]
+    near_rsi = rsi_gap <= cfg["watch_rsi_gap"]
+    rsi_rising = rsi_now > rsi_prev
+    rsi_falling = rsi_now < rsi_prev
+    close_rising = close_now > close_prev
+    close_falling = close_now < close_prev
+
+    buy_watch = adx_soft and (
+        (close_now > ema_now and rsi_now < sig_now and near_rsi and rsi_rising)
+        or (rsi_now > sig_now and close_now < ema_now and near_ema and close_rising)
+    )
+    sell_watch = adx_soft and (
+        (close_now < ema_now and rsi_now > sig_now and near_rsi and rsi_falling)
+        or (rsi_now < sig_now and close_now > ema_now and near_ema and close_falling)
+    )
+
+    direction = "BUY" if buy_watch else ("SELL" if sell_watch else None)
+    return {
+        "direction": direction,
+        "close": close_now,
+        "ema": ema_now,
+        "rsi": rsi_now,
+        "rsi_sig": sig_now,
+        "adx": adx_now,
+        "ema_gap_pct": ema_gap * 100.0,
+        "rsi_gap": rsi_gap,
+        "bar_time": now.name.strftime("%Y-%m-%d %H:%M"),
     }
 
 
