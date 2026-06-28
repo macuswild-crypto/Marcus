@@ -105,7 +105,7 @@ def _signal_result(plan, outcomes):
     return net_r, per_trade_r
 
 
-def backtest_symbol(symbol, label, tf, days, cfg, sim_tf="15m"):
+def backtest_symbol(symbol, label, tf, days, cfg, target_tf="15m", sim_tf="5m"):
     df = data.fetch_ohlc(symbol, tf)
     if len(df) < cfg["ema_period"] + 30:
         print(f"[{label}] not enough data to backtest ({len(df)} rows).")
@@ -114,8 +114,9 @@ def backtest_symbol(symbol, label, tf, days, cfg, sim_tf="15m"):
     indf = strategy.compute_indicators(
         df, cfg["ema_period"], cfg["rsi_fast"], cfg["rsi_signal"], cfg["adx_period"]
     )
-    df_4h = data.resample_4h(df)
-    df_m15 = data.fetch_ohlc(symbol, sim_tf)
+    df_4h = data.resample_4h(df) if tf in ("1h", "60m") else data.resample_4h(data.fetch_ohlc(symbol, "1h"))
+    df_targets = data.fetch_ohlc(symbol, target_tf)   # take-profit zones (15m)
+    df_sim = data.fetch_ohlc(symbol, sim_tf)           # outcome simulation
 
     tf_delta = pd.Timedelta(minutes=_TF_DELTA.get(tf, 60))
     h4_delta = pd.Timedelta(hours=4)
@@ -151,14 +152,14 @@ def backtest_symbol(symbol, label, tf, days, cfg, sim_tf="15m"):
 
         # Build the plan from data available at entry (no look-ahead).
         df_sl = df.iloc[: p + 1]
-        df_m15_hist = df_m15[df_m15.index <= entry_time]
-        if len(df_m15_hist) < 5:
+        df_t_hist = df_targets[df_targets.index <= entry_time]
+        if len(df_t_hist) < 5:
             continue
-        plan = levels.build_trade_plan(direction, sig["close"], df_sl, df_m15_hist, cfg)
+        plan = levels.build_trade_plan(direction, sig["close"], df_sl, df_t_hist, cfg)
         if plan is None:
             continue
 
-        outcomes = _simulate(plan, df_m15, entry_time)
+        outcomes = _simulate(plan, df_sim, entry_time)
         net_r, per_trade_r = _signal_result(plan, outcomes)
 
         results.append(
@@ -250,23 +251,24 @@ def _print_report(all_results, days, tf):
 
 def main():
     days = int(os.environ.get("BACKTEST_DAYS", "10"))
-    tf = os.environ.get("SIGNAL_TIMEFRAME", "1h").strip()
-    # Timeframe used to build targets and simulate outcomes. Default 15m is the
-    # most faithful, but free 15m history is only ~60 days; set SIM_TIMEFRAME=1h
-    # to evaluate a much longer window (coarser TP granularity).
-    sim_tf = os.environ.get("SIM_TIMEFRAME", "15m").strip()
+    tf = os.environ.get("SIGNAL_TIMEFRAME", "5m").strip()
+    target_tf = os.environ.get("TARGET_TIMEFRAME", "15m").strip()
+    # Outcome simulation timeframe (finest available is most accurate).
+    sim_tf = os.environ.get("SIM_TIMEFRAME", "5m").strip()
     cfg = _default_cfg()
 
     symbols = [("BTC-USD", "BTC"), ("GC=F", "GOLD"), ("SI=F", "SILVER")]
     all_results = []
     for symbol, label in symbols:
         try:
-            all_results.extend(backtest_symbol(symbol, label, tf, days, cfg, sim_tf=sim_tf))
+            all_results.extend(
+                backtest_symbol(symbol, label, tf, days, cfg, target_tf=target_tf, sim_tf=sim_tf)
+            )
         except Exception as exc:
             print(f"[{label}] backtest error: {exc}")
 
     _print_report(all_results, days, tf)
-    print(f"(outcome/target timeframe: {sim_tf})")
+    print(f"(signal {tf} | targets {target_tf} | outcome {sim_tf})")
 
 
 if __name__ == "__main__":

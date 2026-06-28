@@ -290,7 +290,7 @@ def main() -> None:
         "buffer_pct": _env_float("BUFFER_PCT", 0.0),
         "track_trades": _env_bool("TRACK_TRADES", True),
     }
-    tf = os.environ.get("SIGNAL_TIMEFRAME", "1h").strip()
+    tf = os.environ.get("SIGNAL_TIMEFRAME", "5m").strip()
     symbols = _parse_symbols(os.environ.get("SYMBOLS", DEFAULT_SYMBOLS))
 
     print(

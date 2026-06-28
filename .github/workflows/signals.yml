@@ -50,7 +50,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           # --- Strategy config (matches EA_Sinai defaults) ---
           SYMBOLS: "BTC-USD:BTC,GC=F:GOLD,SI=F:SILVER"
-          SIGNAL_TIMEFRAME: "1h"
+          SIGNAL_TIMEFRAME: "5m"
           EMA_PERIOD: "200"
           RSI_FAST: "8"
           RSI_SIGNAL: "14"

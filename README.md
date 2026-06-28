@@ -49,7 +49,10 @@ Both arrive through the same bot, so they make the same loud notification:
   track spot closely enough for crossover alerts, but prices will differ slightly
   from your broker's MT5 feed — **treat alerts as a heads-up, then confirm on MT5.**
 - **Timing:** signals are evaluated on **closed candles**, checked every ~5 min by
-  GitHub Actions. Best for **15m / 1h / 4h** strategies (not sub-minute scalping).
+  GitHub Actions. The strategy runs on **5m** entries with **15m** take-profit
+  zones and a **4H** daily bias. Because the free scheduler only fires every
+  ~5 minutes (and can be a few minutes late), 5m alerts may arrive **slightly
+  late** — fine as a heads-up, but real-time 5m execution belongs on the VPS.
 
 ---
 
@@ -107,7 +110,7 @@ the EA_Sinai values:
 | Variable | Default | Meaning |
 |---|---|---|
 | `SYMBOLS` | `BTC-USD:BTC,GC=F:GOLD,SI=F:SILVER` | `yahooSymbol:Label` pairs (separator is `:`) |
-| `SIGNAL_TIMEFRAME` | `1h` | candle timeframe (`15m`, `30m`, `1h`, `90m`, `1d`) |
+| `SIGNAL_TIMEFRAME` | `5m` | entry-signal candle timeframe (`5m`, `15m`, `30m`, `1h`) |
 | `EMA_PERIOD` | `200` | EMA period |
 | `RSI_FAST` | `8` | RSI period |
 | `RSI_SIGNAL` | `14` | SMA period of the RSI signal line |
