@@ -1,0 +1,84 @@
+name: Marcus Signals
+
+# Runs the interim EA_Sinai signal scanner on a free schedule and pushes
+# BUY/SELL alerts to Telegram. No VPS required.
+#
+# NOTE: GitHub's cron is best-effort and may be delayed during peak load,
+# so this suits 15m/1h/4h strategies rather than sub-minute scalping.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # every 5 minutes
+  workflow_dispatch:        # manual "Run workflow" from the Actions tab
+    inputs:
+      test_ping:
+        description: "Send a test 'Marcus is live' message to confirm Telegram works"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marcus-signals
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # Restore the de-dup state saved by the previous run so each closed
+      # candle only alerts once.
+      - name: Restore state
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: marcus-state-${{ github.run_id }}
+          restore-keys: |
+            marcus-state-
+
+      - name: Run scanner
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # --- Strategy config (matches EA_Sinai defaults) ---
+          SYMBOLS: "BTC-USD:BTC,GC=F:GOLD,SI=F:SILVER"
+          SIGNAL_TIMEFRAME: "5m"
+          EMA_PERIOD: "200"
+          RSI_FAST: "8"
+          RSI_SIGNAL: "14"
+          ADX_PERIOD: "14"
+          ADX_THRESHOLD: "25"
+          USE_BIAS_FILTER: "true"
+          BIAS_NO_TRADE_DOJI: "true"
+          BIAS_TZ_OFFSET_HOURS: "0"
+          # --- Stop loss / take profit (matches EA_Sinai structure) ---
+          TARGET_TIMEFRAME: "15m"
+          FVG_LOOKBACK: "3"
+          SWING_LOOKBACK: "20"
+          TARGET_SCAN: "50"
+          BUFFER_PCT: "0.0"
+          # --- Follow-up alerts ---
+          TRACK_TRADES: "true"      # alert when TP1/TP2/TP3 or the SL is reached
+          # Send a one-off test message when you tick "test_ping" on a manual run
+          SEND_TEST_PING: ${{ github.event.inputs.test_ping }}
+        run: python -m bot.main
+
+      - name: Save state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: marcus-state-${{ github.run_id }}
