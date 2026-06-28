@@ -23,10 +23,6 @@ Configuration (all optional, via environment variables):
     TARGET_SCAN          50      (M15 candles scanned for take-profit targets)
     BUFFER_PCT           0.0     (cushion beyond SL/TP, as fraction of price)
     TRACK_TRADES         "true"  (alert when TP1/2/3 or SL is reached)
-    WATCH_ALERTS         "true"  (early "setup forming" heads-up alerts)
-    WATCH_ADX_FACTOR     0.85    (ADX must exceed threshold*this for a watch)
-    WATCH_EMA_PCT        0.0015  (price within this fraction of EMA = "near")
-    WATCH_RSI_GAP        3.0     (RSI within this of its signal = "near")
     TELEGRAM_BOT_TOKEN   -
     TELEGRAM_CHAT_ID     -
 """
@@ -134,10 +130,11 @@ def format_message(label, symbol, tf, direction, sig, bias, plan) -> str:
 
     if plan is not None:
         lines.append(f"Entry ~ <b>{plan['entry']:.{dp}f}</b>")
-        lines.append(f"\U0001F6D1 Stop Loss: <b>{plan['stop']:.{dp}f}</b>  ({plan['stop_source']})")
+        lines.append(f"\U0001F6D1 Stop Loss (all 3 trades): <b>{plan['stop']:.{dp}f}</b>  ({plan['stop_source']})")
+        lines.append("Split into <b>3 trades</b> — same entry & SL, one per target:")
         for i, tp in enumerate(plan["take_profits"], start=1):
             lines.append(
-                f"\U0001F3AF TP{i}: <b>{tp['price']:.{dp}f}</b>  "
+                f"  \U0001F3AF Trade {i} \u2192 TP{i}: <b>{tp['price']:.{dp}f}</b>  "
                 f"({tp['rr']:.1f}R, {tp['kind']})"
             )
     else:
@@ -150,21 +147,6 @@ def format_message(label, symbol, tf, direction, sig, bias, plan) -> str:
     return "\n".join(lines)
 
 
-def format_watch(label, symbol, tf, direction, w, bias) -> str:
-    """Early heads-up that a BUY/SELL setup is forming (not yet confirmed)."""
-    dp = _decimals(w["close"])
-    side = direction.lower()
-    return (
-        f"\U0001F7E1 <b>POSSIBLE {direction} SETUP FORMING — {label}</b>\n"
-        f"Symbol: <code>{symbol}</code>   TF: {tf}\n"
-        f"Price: {w['close']:.{dp}f}   EMA: {w['ema']:.{dp}f}\n"
-        f"RSI {w['rsi']:.2f} / sig {w['rsi_sig']:.2f} | ADX {w['adx']:.2f}\n"
-        f"A {side} signal may trigger soon — the crossover is close.\n"
-        f"\u23F3 Get ready, but this is NOT confirmed yet. Wait for the entry alert.\n"
-        f"Candle: {w['bar_time']} UTC"
-    )
-
-
 def format_hit(label, symbol, trade, event) -> str:
     """Alert that price reached a take-profit or the stop loss of an open trade."""
     dp = _decimals(trade["entry"])
@@ -174,20 +156,20 @@ def format_hit(label, symbol, trade, event) -> str:
         return (
             f"\U0001F6D1 <b>STOP LOSS HIT — {label}</b> ({direction})\n"
             f"Symbol: <code>{symbol}</code>\n"
-            f"Price reached your stop at <b>{trade['stop']:.{dp}f}</b>.\n"
-            f"Trade is done — exit now if you haven't already."
+            f"Price hit the stop at <b>{trade['stop']:.{dp}f}</b> — this closes any open trades.\n"
+            f"Exit now if you haven't already."
         )
 
     i = int(event[2:])
     level = trade["tps"][i - 1]
     dist = trade.get("stop_distance") or 0.0
     rr = abs(level - trade["entry"]) / dist if dist else 0.0
-    final = "  (final target — trade complete)" if i == 3 else ""
+    final = "  (final target — all trades done)" if i == 3 else ""
     return (
-        f"\U0001F3AF <b>TAKE PROFIT {i} HIT — {label}</b> ({direction})\n"
+        f"\U0001F3AF <b>TRADE {i} TARGET HIT (TP{i}) — {label}</b> ({direction})\n"
         f"Symbol: <code>{symbol}</code>\n"
         f"Price reached TP{i} at <b>{level:.{dp}f}</b>  (+{rr:.1f}R).{final}\n"
-        f"Consider securing profit / moving your stop to lock it in."
+        f"Close Trade {i} / secure that profit and consider moving the stop up."
     )
 
 
@@ -220,11 +202,6 @@ def process_symbol(symbol, label, tf, cfg, state) -> None:
         df_closed, cfg["ema_period"], cfg["rsi_fast"], cfg["rsi_signal"], cfg["adx_period"]
     )
     sig = strategy.evaluate_signal(indf, cfg["adx_threshold"])
-    watch = (
-        strategy.evaluate_watch(indf, cfg["adx_threshold"], cfg)
-        if cfg["enable_watch"]
-        else {"direction": None}
-    )
 
     # Daily 4H bias (always derived from 1h data resampled to 4H).
     bias = 0
@@ -236,7 +213,7 @@ def process_symbol(symbol, label, tf, cfg, state) -> None:
 
     # Per-symbol state; discard any old flat-format entry.
     st = state.get(symbol) or {}
-    if "signal" not in st and "trade" not in st and "watch" not in st and st:
+    if "signal" not in st and "trade" not in st and st:
         st = {}
 
     # ---- 1) Manage an open trade: alert on TP/SL hits ----
@@ -260,7 +237,7 @@ def process_symbol(symbol, label, tf, cfg, state) -> None:
     print(
         f"[{label}] bar={sig['bar_time']} close={sig['close']:.5f} ema={sig['ema']:.5f} "
         f"rsi={sig['rsi']:.2f} sig={sig['rsi_sig']:.2f} adx={sig['adx']:.2f} "
-        f"raw={sig['direction']} bias={bias} -> {outcome} | watch={watch['direction']}"
+        f"raw={sig['direction']} bias={bias} -> {outcome}"
     )
 
     # ---- 2) Confirmed entry ----
@@ -278,7 +255,6 @@ def process_symbol(symbol, label, tf, cfg, state) -> None:
             print(f"[{label}] >>> {direction} ENTRY alert sent <<<")
 
             st["signal"] = {"bar_time": sig["bar_time"], "direction": direction}
-            st.pop("watch", None)
             if cfg["track_trades"] and plan is not None:
                 entry_time = (sig["bar_ts"] + monitor.tf_to_timedelta(tf)).isoformat()
                 st["trade"] = {
@@ -290,20 +266,6 @@ def process_symbol(symbol, label, tf, cfg, state) -> None:
                     "entry_time": entry_time,
                     "hits": [],
                 }
-        state[symbol] = st
-        return
-
-    # ---- 3) Early "setup forming" pre-alert ----
-    if cfg["enable_watch"] and watch["direction"] and not st.get("trade"):
-        wdir, _ = _apply_bias(watch["direction"], bias, cfg)
-        if wdir:
-            lastw = st.get("watch") or {}
-            if lastw.get("bar_time") == watch["bar_time"] and lastw.get("direction") == wdir:
-                print(f"[{label}] watch already alerted for this candle — skipping.")
-            else:
-                send_telegram(format_watch(label, symbol, tf, wdir, watch, bias))
-                print(f"[{label}] >>> WATCH ({wdir}) pre-alert sent <<<")
-                st["watch"] = {"bar_time": watch["bar_time"], "direction": wdir}
 
     state[symbol] = st
 
@@ -327,10 +289,6 @@ def main() -> None:
         "target_scan": _env_int("TARGET_SCAN", 50),
         "buffer_pct": _env_float("BUFFER_PCT", 0.0),
         "track_trades": _env_bool("TRACK_TRADES", True),
-        "enable_watch": _env_bool("WATCH_ALERTS", True),
-        "watch_adx_factor": _env_float("WATCH_ADX_FACTOR", 0.85),
-        "watch_ema_pct": _env_float("WATCH_EMA_PCT", 0.0015),
-        "watch_rsi_gap": _env_float("WATCH_RSI_GAP", 3.0),
     }
     tf = os.environ.get("SIGNAL_TIMEFRAME", "1h").strip()
     symbols = _parse_symbols(os.environ.get("SYMBOLS", DEFAULT_SYMBOLS))
