@@ -64,45 +64,80 @@ def _apply_bias(direction, bias, cfg):
 
 
 def _simulate(plan, df_sim, entry_time):
-    """Return per-trade outcomes ['TP','SL','OPEN'] for the 3 targets."""
+    """Simulate the 3 trades with breakeven-after-TP1 management.
+
+    Rule: all three positions share the original stop until TP1 prints. The
+    instant TP1 is reached, Trade 1 banks its profit and the remaining two
+    positions have their stop moved to entry (breakeven) — so they can only
+    finish at their target (win) or at breakeven (0), never a full loss.
+
+    A signal is therefore only a losing signal if the original stop is hit
+    BEFORE TP1. Returns (outcomes, net_r, per_trade_r).
+    Per-trade outcome is one of: 'TP', 'SL', 'BE', 'OPEN'.
+    Ambiguous candles (range spans both levels) resolve to the stop side
+    (conservative).
+    """
     after = df_sim[df_sim.index > entry_time]
     is_buy = plan["direction"] == "BUY"
+    entry = plan["entry"]
     stop = plan["stop"]
     tps = [tp["price"] for tp in plan["take_profits"]]
-    outcomes = [None, None, None]
+    rrs = [tp["rr"] for tp in plan["take_profits"]]
+
+    open_ = [True, True, True]
+    r = [0.0, 0.0, 0.0]
+    outcomes = ["OPEN", "OPEN", "OPEN"]
+    be_active = False
+
+    def _close(i, value, tag):
+        open_[i] = False
+        r[i] = value
+        outcomes[i] = tag
 
     for _, row in after.iterrows():
         hi, lo = float(row["high"]), float(row["low"])
-        sl_reached = (lo <= stop) if is_buy else (hi >= stop)
-        for i, tp in enumerate(tps):
-            if outcomes[i] is not None:
+
+        if not be_active:
+            tp1_reached = (hi >= tps[0]) if is_buy else (lo <= tps[0])
+            stop_reached = (lo <= stop) if is_buy else (hi >= stop)
+
+            # Original stop before TP1 (or ambiguous same candle) -> full loss.
+            if stop_reached and not tp1_reached:
+                for i in range(3):
+                    if open_[i]:
+                        _close(i, -1.0, "SL")
+                break
+            if stop_reached and tp1_reached:
+                for i in range(3):
+                    if open_[i]:
+                        _close(i, -1.0, "SL")
+                break
+
+            if tp1_reached:
+                _close(0, rrs[0], "TP")          # Trade 1 banks TP1
+                be_active = True                  # move runners to breakeven
+                for i in (1, 2):                  # same candle may spike further
+                    tp_i = (hi >= tps[i]) if is_buy else (lo <= tps[i])
+                    if tp_i:
+                        _close(i, rrs[i], "TP")
                 continue
-            tp_reached = (hi >= tp) if is_buy else (lo <= tp)
-            if tp_reached and sl_reached:
-                outcomes[i] = "SL"          # ambiguous candle -> stop first
-            elif tp_reached:
-                outcomes[i] = "TP"
-            elif sl_reached:
-                outcomes[i] = "SL"
-        if all(o is not None for o in outcomes):
+            continue
+
+        # Breakeven active: runners stop at entry.
+        be_stop = (lo <= entry) if is_buy else (hi >= entry)
+        for i in (1, 2):
+            if not open_[i]:
+                continue
+            tp_i = (hi >= tps[i]) if is_buy else (lo <= tps[i])
+            if be_stop:                           # conservative: breakeven first
+                _close(i, 0.0, "BE")
+            elif tp_i:
+                _close(i, rrs[i], "TP")
+        if not open_[1] and not open_[2]:
             break
 
-    return ["OPEN" if o is None else o for o in outcomes]
-
-
-def _signal_result(plan, outcomes):
-    """Net R for the signal (3 equal-third trades) + per-trade detail."""
-    rrs = [tp["rr"] for tp in plan["take_profits"]]
-    per_trade_r = []
-    for i, oc in enumerate(outcomes):
-        if oc == "TP":
-            per_trade_r.append(rrs[i])
-        elif oc == "SL":
-            per_trade_r.append(-1.0)
-        else:
-            per_trade_r.append(0.0)
-    net_r = sum(per_trade_r) / 3.0
-    return net_r, per_trade_r
+    net_r = sum(r) / 3.0
+    return outcomes, net_r, r
 
 
 def backtest_symbol(symbol, label, tf, days, cfg, target_tf="15m", sim_tf="5m"):
@@ -159,8 +194,7 @@ def backtest_symbol(symbol, label, tf, days, cfg, target_tf="15m", sim_tf="5m"):
         if plan is None:
             continue
 
-        outcomes = _simulate(plan, df_sim, entry_time)
-        net_r, per_trade_r = _signal_result(plan, outcomes)
+        outcomes, net_r, per_trade_r = _simulate(plan, df_sim, entry_time)
 
         results.append(
             {

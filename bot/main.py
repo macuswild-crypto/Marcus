@@ -164,12 +164,18 @@ def format_hit(label, symbol, trade, event) -> str:
     level = trade["tps"][i - 1]
     dist = trade.get("stop_distance") or 0.0
     rr = abs(level - trade["entry"]) / dist if dist else 0.0
+    if i == 1:
+        action = "\u2192 Move the stop on Trade 2 & 3 to <b>breakeven</b> (entry). They can't lose now."
+    elif i == 3:
+        action = "Final target — all trades done. \U0001F3C1"
+    else:
+        action = "Secure profit / trail your stop up."
     final = "  (final target — all trades done)" if i == 3 else ""
     return (
         f"\U0001F3AF <b>TRADE {i} TARGET HIT (TP{i}) — {label}</b> ({direction})\n"
         f"Symbol: <code>{symbol}</code>\n"
         f"Price reached TP{i} at <b>{level:.{dp}f}</b>  (+{rr:.1f}R).{final}\n"
-        f"Close Trade {i} / secure that profit and consider moving the stop up."
+        f"{action}"
     )
 
 

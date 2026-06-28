@@ -79,17 +79,28 @@ def find_swing(df: pd.DataFrame, is_buy: bool, lookback: int):
 
 
 def calc_stop_loss(df: pd.DataFrame, is_buy: bool, fvg_lookback: int,
-                   swing_lookback: int, buffer: float):
-    """Return (stop_price, source) using FVG first, then swing, else None."""
+                   swing_lookback: int, buffer: float, entry: float):
+    """Return (stop_price, source) using FVG first, then swing, else None.
+
+    The stop must sit on the correct side of entry (below for a buy, above for
+    a sell). A candidate on the wrong side is rejected so we fall through to the
+    next source — and if none is valid we return None (no trade), just as MT5
+    would refuse an invalid stop.
+    """
+    def _valid(sl):
+        return (sl < entry) if is_buy else (sl > entry)
+
     edge = find_fvg_edge(df, is_buy, fvg_lookback)
     if edge is not None:
         sl = edge - buffer if is_buy else edge + buffer
-        return sl, "FVG"
+        if _valid(sl):
+            return sl, "FVG"
 
     swing = find_swing(df, is_buy, swing_lookback)
     if swing is not None:
         sl = swing - buffer if is_buy else swing + buffer
-        return sl, "swing"
+        if _valid(sl):
+            return sl, "swing"
 
     return None, None
 
@@ -161,7 +172,7 @@ def build_trade_plan(direction: str, entry: float, df_sl: pd.DataFrame,
     buffer = abs(entry) * cfg["buffer_pct"]
 
     sl, sl_src = calc_stop_loss(
-        df_sl, is_buy, cfg["fvg_lookback"], cfg["swing_lookback"], buffer
+        df_sl, is_buy, cfg["fvg_lookback"], cfg["swing_lookback"], buffer, entry
     )
     if sl is None:
         return None
