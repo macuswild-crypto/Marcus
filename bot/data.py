@@ -14,6 +14,8 @@ import yfinance as yf
 # How much history to request per intraday interval (must comfortably exceed
 # the longest indicator lookback, e.g. EMA200, plus the 4H-bias scan).
 _INTERVAL_PERIOD = {
+    "1m": "7d",
+    "5m": "60d",
     "15m": "60d",
     "30m": "60d",
     "60m": "180d",
