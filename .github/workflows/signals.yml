@@ -59,6 +59,12 @@ jobs:
           USE_BIAS_FILTER: "true"
           BIAS_NO_TRADE_DOJI: "true"
           BIAS_TZ_OFFSET_HOURS: "0"
+          # --- Stop loss / take profit (matches EA_Sinai structure) ---
+          TARGET_TIMEFRAME: "15m"
+          FVG_LOOKBACK: "3"
+          SWING_LOOKBACK: "20"
+          TARGET_SCAN: "50"
+          BUFFER_PCT: "0.0"
         run: python -m bot.main
 
       - name: Save state

@@ -20,7 +20,20 @@ then place the trade yourself on the MT5 mobile app. No VPS, no server, no cost.
 | **BUY** = price crosses **above** EMA **and** RSI crosses **above** its signal on the **same** closed candle | ✅ same |
 | **SELL** = the mirror image | ✅ same |
 | Daily **4H bias** gate (last 4H candle of previous day: green=buys, red=sells, doji=no trade) | ✅ same |
-| FVG/swing stop-loss, M15 targets, 3-trade split, lot sizing | ❌ not included — this is **alert-only**; you place/manage the trade |
+| **Stop loss** — Fair Value Gap edge, else recent swing, else window extreme | ✅ same logic, sent in the alert |
+| **3 take profits** — nearest structural M15 targets (swings + FVGs), R-multiple fallback (2R/3R/4R) | ✅ same logic, sent in the alert |
+| Lot sizing / 3-order split / live order placement | ❌ not included — this is **alert-only**; you place/manage the trade |
+
+### What every alert contains
+A confirmed signal sends you a Telegram message with:
+- Direction (🟢 BUY / 🔴 SELL), symbol, timeframe and price
+- **Entry** (≈ signal candle close)
+- 🛑 **Stop Loss** + where it came from (`FVG` or `swing`)
+- 🎯 **TP1 / TP2 / TP3** — three *different* take profits, each with its reward-to-risk (e.g. `2.4R`) and whether it's a `structural` level or an R-multiple fallback
+- RSI / signal / ADX readout and the day's 4H bias
+
+> The stop loss is measured on your signal timeframe; the take-profit targets are
+> read from the **M15** chart, exactly like the EA.
 
 ### What's different (and why)
 - **Data source:** free Yahoo Finance. Gold/Silver use the **futures** symbols
@@ -35,12 +48,30 @@ then place the trade yourself on the MT5 mobile app. No VPS, no server, no cost.
 ## One-time setup (about 10 minutes, all free)
 
 ### 1. Create your Telegram bot
+
+> **Why you have to create it (I can't hand you a ready-made channel):** the bot
+> token and chat must live on *your own* Telegram account — that's what keeps the
+> alerts private to you and lets the bot message you. It only takes about 3
+> minutes. You end up with your own private alert feed.
+
 1. In Telegram, message **@BotFather** → send `/newbot` → follow the prompts.
 2. Copy the **bot token** it gives you (looks like `123456:ABC-DEF...`).
 3. Send any message (e.g. `hi`) to your new bot so it can reply to you.
 4. Get your **chat id**: open this URL in a browser (paste your token in):
    `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates`
    Look for `"chat":{"id":123456789}` — that number is your chat id.
+
+#### Prefer a "channel" you just open? (optional)
+If you'd rather the alerts land in a dedicated **channel** (so it looks like a
+signals channel you scroll through):
+1. Create a new **Channel** in Telegram (can be private).
+2. Add your bot as an **Administrator** of the channel.
+3. Use the **channel's** chat id as `TELEGRAM_CHAT_ID` (for channels it's a
+   negative number like `-1001234567890`; get it from the same `getUpdates` URL
+   after posting in the channel, or via @userinfobot).
+
+Everything else stays the same — the bot posts the BUY/SELL alerts into that
+channel and you just open it.
 
 ### 2. Add the secrets to GitHub
 In this repo: **Settings → Secrets and variables → Actions → New repository secret**
@@ -77,6 +108,11 @@ the EA_Sinai values:
 | `USE_BIAS_FILTER` | `true` | enable the daily 4H bias gate |
 | `BIAS_NO_TRADE_DOJI` | `true` | block trades on a doji bias candle |
 | `BIAS_TZ_OFFSET_HOURS` | `0` | shift UTC to match your broker's server day start |
+| `TARGET_TIMEFRAME` | `15m` | timeframe the take-profit targets are read from |
+| `FVG_LOOKBACK` | `3` | candles scanned for the stop-loss Fair Value Gap |
+| `SWING_LOOKBACK` | `20` | candles scanned for the stop-loss swing |
+| `TARGET_SCAN` | `50` | M15 candles scanned for take-profit targets |
+| `BUFFER_PCT` | `0.0` | cushion beyond SL/TP, as a fraction of price (e.g. `0.0005` = 0.05%) |
 
 > **Tip:** if your MT5 broker's server day doesn't start at 00:00 UTC, set
 > `BIAS_TZ_OFFSET_HOURS` so the 4H bias candle matches what EA_Sinai sees.
@@ -107,6 +143,7 @@ testing. On Android, the same commands work inside the **Termux** app.
 bot/
   indicators.py   EMA, Wilder RSI, RSI signal SMA, Wilder ADX (match MT5)
   strategy.py     simultaneous-crossover signal + daily 4H bias
+  levels.py       structural stop loss (FVG/swing) + 3 take profits (M15)
   data.py         free Yahoo Finance OHLC + 4H resampling
   notify.py       Telegram delivery (falls back to stdout)
   main.py         orchestration, config, per-candle de-duplication

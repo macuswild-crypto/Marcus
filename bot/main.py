@@ -17,6 +17,11 @@ Configuration (all optional, via environment variables):
     USE_BIAS_FILTER      "true"
     BIAS_NO_TRADE_DOJI   "true"
     BIAS_TZ_OFFSET_HOURS 0      (shift UTC to your broker's server day start)
+    TARGET_TIMEFRAME     "15m"  (timeframe used for take-profit targets)
+    FVG_LOOKBACK         3       (candles scanned for the stop-loss FVG)
+    SWING_LOOKBACK       20      (candles scanned for the stop-loss swing)
+    TARGET_SCAN          50      (M15 candles scanned for take-profit targets)
+    BUFFER_PCT           0.0     (cushion beyond SL/TP, as fraction of price)
     TELEGRAM_BOT_TOKEN   -
     TELEGRAM_CHAT_ID     -
 """
@@ -26,7 +31,7 @@ from __future__ import annotations
 import json
 import os
 
-from . import data, strategy
+from . import data, levels, strategy
 from .notify import send_telegram
 
 STATE_DIR = "state"
@@ -99,21 +104,45 @@ def save_state(state: dict) -> None:
 # --------------------------------------------------------------------------- #
 # Formatting
 # --------------------------------------------------------------------------- #
-def format_message(label: str, symbol: str, tf: str, direction: str, sig: dict, bias: int) -> str:
+def _decimals(price: float) -> int:
+    """Pick a sensible number of decimals based on price magnitude."""
+    p = abs(price)
+    if p >= 100:
+        return 2
+    if p >= 10:
+        return 3
+    if p >= 1:
+        return 4
+    return 5
+
+
+def format_message(label, symbol, tf, direction, sig, bias, plan) -> str:
     emoji = "\U0001F7E2" if direction == "BUY" else "\U0001F534"  # green / red circle
     bias_name = "BUYS only" if bias > 0 else ("SELLS only" if bias < 0 else "neutral")
-    digits = 2 if sig["close"] >= 100 else 5
-    return (
-        f"{emoji} <b>{direction} SIGNAL — {label}</b>\n"
-        f"Symbol: <code>{symbol}</code>   TF: {tf}\n"
-        f"Price: <b>{sig['close']:.{digits}f}</b>\n"
-        f"EMA: {sig['ema']:.{digits}f}\n"
-        f"RSI: {sig['rsi']:.2f}  /  Signal: {sig['rsi_sig']:.2f}\n"
-        f"ADX: {sig['adx']:.2f}\n"
-        f"4H bias: {bias_name}\n"
-        f"Candle: {sig['bar_time']} UTC\n"
-        f"\u26A0\uFE0F Alert only — confirm and place the trade on MT5 yourself."
-    )
+    dp = _decimals(sig["close"])
+
+    lines = [
+        f"{emoji} <b>{direction} SIGNAL — {label}</b>",
+        f"Symbol: <code>{symbol}</code>   TF: {tf}",
+        f"Price: <b>{sig['close']:.{dp}f}</b>",
+    ]
+
+    if plan is not None:
+        lines.append(f"Entry ~ <b>{plan['entry']:.{dp}f}</b>")
+        lines.append(f"\U0001F6D1 Stop Loss: <b>{plan['stop']:.{dp}f}</b>  ({plan['stop_source']})")
+        for i, tp in enumerate(plan["take_profits"], start=1):
+            lines.append(
+                f"\U0001F3AF TP{i}: <b>{tp['price']:.{dp}f}</b>  "
+                f"({tp['rr']:.1f}R, {tp['kind']})"
+            )
+    else:
+        lines.append("\u26A0\uFE0F Could not derive a structural stop loss for this signal.")
+
+    lines.append(f"\u2014 RSI {sig['rsi']:.2f} / sig {sig['rsi_sig']:.2f} | ADX {sig['adx']:.2f}")
+    lines.append(f"4H bias: {bias_name}")
+    lines.append(f"Candle: {sig['bar_time']} UTC")
+    lines.append("\u26A0\uFE0F Alert only — confirm and place the trade on MT5 yourself.")
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------- #
@@ -167,7 +196,22 @@ def process_symbol(symbol, label, tf, cfg, state) -> None:
         print(f"[{label}] already alerted for this candle — skipping.")
         return
 
-    message = format_message(label, symbol, tf, direction, sig, bias)
+    # Build the SL / 3-TP plan (stop on the signal TF, targets on M15).
+    entry = sig["close"]
+    df_m15 = data.fetch_ohlc(symbol, cfg["target_tf"])
+    df_m15_closed = df_m15.iloc[:-1] if len(df_m15) > 1 else df_m15
+    plan = levels.build_trade_plan(direction, entry, df_closed, df_m15_closed, cfg)
+
+    if plan is not None:
+        tps = " | ".join(
+            f"TP{i+1}={tp['price']:.5f}({tp['rr']:.1f}R,{tp['kind']})"
+            for i, tp in enumerate(plan["take_profits"])
+        )
+        print(f"[{label}] plan: entry={entry:.5f} SL={plan['stop']:.5f}({plan['stop_source']}) {tps}")
+    else:
+        print(f"[{label}] WARN: no structural stop loss derived.")
+
+    message = format_message(label, symbol, tf, direction, sig, bias, plan)
     sent = send_telegram(message)
     print(f"[{label}] >>> {direction} ALERT {'sent' if sent else 'logged'} <<<")
     state[symbol] = {"bar_time": sig["bar_time"], "direction": direction}
@@ -186,6 +230,11 @@ def main() -> None:
         "use_bias": _env_bool("USE_BIAS_FILTER", True),
         "no_trade_doji": _env_bool("BIAS_NO_TRADE_DOJI", True),
         "bias_tz_offset": _env_int("BIAS_TZ_OFFSET_HOURS", 0),
+        "target_tf": os.environ.get("TARGET_TIMEFRAME", "15m").strip(),
+        "fvg_lookback": _env_int("FVG_LOOKBACK", 3),
+        "swing_lookback": _env_int("SWING_LOOKBACK", 20),
+        "target_scan": _env_int("TARGET_SCAN", 50),
+        "buffer_pct": _env_float("BUFFER_PCT", 0.0),
     }
     tf = os.environ.get("SIGNAL_TIMEFRAME", "1h").strip()
     symbols = _parse_symbols(os.environ.get("SYMBOLS", DEFAULT_SYMBOLS))
