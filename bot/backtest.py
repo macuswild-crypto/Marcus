@@ -345,6 +345,46 @@ def send_history_to_telegram(all_results, days):
     )
 
 
+def write_history_markdown(all_results, days, path, tf):
+    """Write a Markdown table of every backtested trade (date/hour/minute)."""
+    all_results.sort(key=lambda r: r["time"])
+    s = _stats(all_results)
+
+    lines = [
+        "# Marcus — Simulated Trade History",
+        "",
+        f"_Last {days} days · signal timeframe {tf} · 15m targets · 4H bias._  ",
+        "_Simulated on free Yahoo data (gold/silver = futures) — indicative only, "
+        "not your broker's exact fills._",
+        "",
+        f"**{len(all_results)} trades · {s['wins']} wins / {s['losses']} losses · "
+        f"{s['win_rate']:.0f}% win rate · {s['total_r']:+.2f}R total**",
+        "",
+        "Each signal = 3 trades (same entry & stop, one per target). "
+        "Outcome shows TP1/TP2/TP3 as `TP` (hit), `SL` (stopped), `BE` (breakeven), `OPEN`.",
+        "",
+        "| # | Date | Time (UTC) | Symbol | Dir | Entry | Stop | TP1 | TP2 | TP3 | Outcome | Net R |",
+        "|---|------|-----------|--------|-----|-------|------|-----|-----|-----|---------|-------|",
+    ]
+
+    for n, r in enumerate(all_results, start=1):
+        e = abs(r["entry"])
+        dp = 2 if e >= 100 else (3 if e >= 10 else (4 if e >= 1 else 5))
+        date, t = r["time"].split(" ")
+        oc = "/".join(r["outcomes"])
+        res = "✅WIN" if r["net_r"] > 0 else ("❌LOSS" if r["net_r"] < 0 else "➖FLAT")
+        tp = r["tps"]
+        lines.append(
+            f"| {n} | {date} | {t} | {r['symbol']} | {r['direction']} | "
+            f"{r['entry']:.{dp}f} | {r['stop']:.{dp}f} | "
+            f"{tp[0]:.{dp}f} | {tp[1]:.{dp}f} | {tp[2]:.{dp}f} | "
+            f"{res} ({oc}) | {r['net_r']:+.2f} |"
+        )
+
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
 def main():
     days = int(os.environ.get("BACKTEST_DAYS", "10"))
     tf = os.environ.get("SIGNAL_TIMEFRAME", "5m").strip()
@@ -365,6 +405,12 @@ def main():
 
     _print_report(all_results, days, tf)
     print(f"(signal {tf} | targets {target_tf} | outcome {sim_tf})")
+
+    # Optionally write a Markdown history file (date/hour/minute per trade).
+    md_path = os.environ.get("BACKTEST_WRITE_MD", "").strip()
+    if md_path and all_results:
+        write_history_markdown(all_results, days, md_path, tf)
+        print(f"Wrote trade history to {md_path}")
 
     # Optionally post the trade history to Telegram so it can be scrolled.
     send = os.environ.get("BACKTEST_SEND_TELEGRAM", "").strip().lower() in (
