@@ -4,7 +4,7 @@
 //|        Symbol-Agnostic | Timeframe-Agnostic | Broker-Independent |
 //+------------------------------------------------------------------+
 #property copyright "EA_Sinai"
-#property version   "1.50"
+#property version   "1.60"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -52,6 +52,7 @@ input group "=== Daily 4H Bias Filter ==="
 input bool     InpUseBiasFilter   = true;        // Enable daily 4H bias filter
 input int      InpBiasNewDayHour  = -1;          // New-day hour (server time). -1 = auto-detect day start
 input bool     InpBiasNoTradeDoji = true;        // No trades when the 4H bias candle is a doji (open==close)
+input bool     InpWaitForNewDay   = true;        // Wait for the new-day 4H bias candle to open before taking ANY trade
 
 input group "=== Strategy Timeframes (fixed - independent of the chart) ==="
 input ENUM_TIMEFRAMES InpBiasTF   = PERIOD_H4;   // Daily bias timeframe
@@ -89,6 +90,9 @@ long           g_stopLevel       = 0;
 double         g_lastAdx         = 0.0;   // last evaluated ADX value (for dashboard)
 
 int            g_biasDir         = 0;     // daily 4H bias: +1 buys-only, -1 sells-only, 0 none/doji
+
+datetime       g_initDayStart    = 0;     // open time of the day's first 4H candle when EA attached
+bool           g_tradingEnabled  = false; // becomes true once a NEW day's 4H candle opens after attach
 
 //--- GUI Object Names
 #define BTN_LOW     "SINAI_BTN_LOW"
@@ -168,6 +172,11 @@ int OnInit()
 
    g_lastBarTime = (datetime)iTime(_Symbol, InpSignalTF, 0);
 
+   //--- Wait-for-new-day: remember the current day's first 4H candle open at attach.
+   //    Trading stays OFF until the NEXT new-day 4H candle opens (the "2 o'clock" candle).
+   g_initDayStart   = CurrentDayFirstCandleOpen();
+   g_tradingEnabled = false;
+
    Print("=== EA_Sinai Initialized === Symbol=", _Symbol, " SignalTF=", EnumToString(InpSignalTF),
          " BiasTF=", EnumToString(InpBiasTF), " StopTF=", EnumToString(InpStopTF), " TargetTF=", EnumToString(InpTargetTF),
          " Point=", g_point, " StopLevel=", g_stopLevel, " MinLot=", g_minLot,
@@ -218,6 +227,28 @@ void OnTick()
 //+------------------------------------------------------------------+
 void ProcessSignal()
 {
+   //=================================================================
+   //  WAIT FOR THE NEW-DAY 4H CANDLE before taking ANY position.
+   //  No matter when the EA is attached, it holds fire until the
+   //  next new trading day's first 4H candle (the "2 o'clock" candle)
+   //  opens. Works on any broker/timezone (uses broker server time)
+   //  and on any chart timeframe.
+   //=================================================================
+   if(InpWaitForNewDay && !g_tradingEnabled)
+   {
+      datetime ds = CurrentDayFirstCandleOpen();
+      if(ds > 0 && ds > g_initDayStart)
+      {
+         g_tradingEnabled = true;
+         Print("New-day 4H candle has opened -> trading ENABLED.");
+      }
+      else
+      {
+         Print("Waiting for new-day 4H candle before taking positions...");
+         return;
+      }
+   }
+
    //--- We evaluate the just-closed candle (shift 1) and the prior (shift 2)
    //    to detect a crossover that occurred on the SAME closed candle.
    if(CopyBuffer(g_emaHandle, 0, 0, 4, g_emaBuf) < 4) { Print("WARN: EMA buffer copy failed."); return; }
@@ -409,6 +440,18 @@ int FindBiasCandleShift()
          return(i + 1);   // bar (i+1) = last H4 of the previous day = bias candle
    }
    return(-1);
+}
+
+//+------------------------------------------------------------------+
+//| Open time of the CURRENT day's first bias-TF (4H) candle         |
+//| i.e. the candle right AFTER the bias candle (the "2 o'clock"      |
+//| new-day candle). Returns 0 if it can't be determined.            |
+//+------------------------------------------------------------------+
+datetime CurrentDayFirstCandleOpen()
+{
+   int s = FindBiasCandleShift();   // shift of the bias candle (last candle of prev day)
+   if(s < 1) return(0);
+   return(iTime(_Symbol, InpBiasTF, s - 1)); // shift s-1 = first candle of current day
 }
 
 //+------------------------------------------------------------------+
