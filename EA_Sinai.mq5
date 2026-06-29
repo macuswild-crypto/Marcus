@@ -4,7 +4,7 @@
 //|        Symbol-Agnostic | Timeframe-Agnostic | Broker-Independent |
 //+------------------------------------------------------------------+
 #property copyright "EA_Sinai"
-#property version   "1.30"
+#property version   "1.40"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -57,6 +57,9 @@ input ENUM_TIMEFRAMES InpBiasTF   = PERIOD_H4;   // Daily bias timeframe
 input ENUM_TIMEFRAMES InpSignalTF = PERIOD_M5;   // Entry / signal timeframe (EMA+RSI+ADX)
 input ENUM_TIMEFRAMES InpStopTF   = PERIOD_M5;   // Stop-loss structure timeframe
 input ENUM_TIMEFRAMES InpTargetTF = PERIOD_M15;  // Take-profit zones timeframe
+
+input group "=== Trade Management (structure trailing) ==="
+input bool     InpUseTrailing  = true;           // Trail SL through the TP ladder (BE at TP1, then TP1, TP2...)
 
 //+------------------------------------------------------------------+
 //| Global Variables                                                 |
@@ -194,6 +197,9 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTick()
 {
+   //--- Manage already-open trades on EVERY tick (structure trailing / break-even ladder)
+   ManageOpenTrades();
+
    //--- Process only once per new bar (on candle close)
    datetime currentBarTime = (datetime)iTime(_Symbol, InpSignalTF, 0);
    if(currentBarTime == g_lastBarTime)
@@ -531,22 +537,25 @@ void ExecuteTrades(const ENUM_ORDER_TYPE type)
    //--- 4) Open 3 trades, assigning the nearest structural targets
    for(int t = 0; t < 3; t++)
    {
+      //--- Take Profit: when trailing is ON we open with NO fixed TP (exits are
+      //    handled by the structure trailing ladder). When OFF, use structural TPs.
       double tp = 0.0;
-      if(t < targetCount)
-         tp = targets[t];
-      else
+      if(!InpUseTrailing)
       {
-         //--- Fallback TP: project SL distance as R-multiple if not enough targets
-         double slDist = MathAbs(entryPrice - slPrice);
-         double rMult  = (double)(t + 2); // escalate
-         tp = isBuy ? entryPrice + slDist * rMult
-                    : entryPrice - slDist * rMult;
-         Print("INFO: Trade ", t+1, " missing structural target -> fallback R-multiple TP.");
+         if(t < targetCount)
+            tp = targets[t];
+         else
+         {
+            //--- Fallback TP: project SL distance as R-multiple if not enough targets
+            double slDist = MathAbs(entryPrice - slPrice);
+            double rMult  = (double)(t + 2); // escalate
+            tp = isBuy ? entryPrice + slDist * rMult
+                       : entryPrice - slDist * rMult;
+            Print("INFO: Trade ", t+1, " missing structural target -> fallback R-multiple TP.");
+         }
+         tp = ApplyTpBuffer(tp, isBuy);
+         tp = SanitizeStop(tp, entryPrice, isBuy, false);
       }
-
-      //--- Apply buffer, then SAFETY-validate TP (correct side + broker min distance)
-      tp = ApplyTpBuffer(tp, isBuy);
-      tp = SanitizeStop(tp, entryPrice, isBuy, false);
       double slSafe = NormalizeDouble(slPrice, g_digits);
 
       string comment = StringFormat("Sinai_T%d_%s", t+1, EnumToString(currentRiskMode));
@@ -877,6 +886,150 @@ double NormalizeLot(double lot)
    if(lot < g_minLot) lot = g_minLot;
    if(lot > g_maxLot) lot = g_maxLot;
    return(NormalizeDouble(lot, 2));
+}
+
+//+==================================================================+
+//|                 TRADE MANAGEMENT (structure trailing)            |
+//+==================================================================+
+
+//+------------------------------------------------------------------+
+//| Build the full structure ladder (TP1..TPn) on the target TF,     |
+//| in the profit direction beyond the anchor (entry) price.         |
+//| Sells: lows + bearish-FVG bottoms BELOW anchor (nearest first).  |
+//| Buys : highs + bullish-FVG tops ABOVE anchor (nearest first).    |
+//+------------------------------------------------------------------+
+int BuildLadder(const bool isBuy, const double anchor, double &out[])
+{
+   double raw[];
+   int n = 0;
+   ArrayResize(raw, 0);
+
+   ENUM_TIMEFRAMES tf = InpTargetTF;
+
+   //--- swing levels
+   for(int i = 2; i <= InpTargetScan; i++)
+   {
+      double h  = iHigh(_Symbol, tf, i);
+      double l  = iLow(_Symbol,  tf, i);
+      double hL = iHigh(_Symbol, tf, i + 1);
+      double hR = iHigh(_Symbol, tf, i - 1);
+      double lL = iLow(_Symbol,  tf, i + 1);
+      double lR = iLow(_Symbol,  tf, i - 1);
+
+      if(isBuy)
+      {
+         if(h > hL && h > hR && h > anchor) AppendUnique(raw, n, h);
+      }
+      else
+      {
+         if(l < lL && l < lR && l < anchor) AppendUnique(raw, n, l);
+      }
+   }
+
+   //--- FVG levels
+   for(int i = 1; i <= InpTargetScan; i++)
+   {
+      double hPrev = iHigh(_Symbol, tf, i + 1);
+      double lPrev = iLow(_Symbol,  tf, i + 1);
+      double lNext = iLow(_Symbol,  tf, i - 1);
+      double hNext = iHigh(_Symbol, tf, i - 1);
+
+      if(isBuy)
+      {
+         if(lNext > hPrev && lNext > anchor) AppendUnique(raw, n, lNext);
+      }
+      else
+      {
+         if(hNext < lPrev && hNext < anchor) AppendUnique(raw, n, hNext);
+      }
+   }
+
+   if(n == 0) { ArrayResize(out, 0); return(0); }
+
+   SortTargets(raw, n, isBuy);   // nearest-first
+
+   ArrayResize(out, n);
+   for(int i = 0; i < n; i++) out[i] = raw[i];
+   return(n);
+}
+
+//+------------------------------------------------------------------+
+//| Loop over this EA's open positions and trail each one.           |
+//+------------------------------------------------------------------+
+void ManageOpenTrades()
+{
+   if(!InpUseTrailing) return;
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      if(!PositionSelectByTicket(ticket)) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+
+      TrailPosition(ticket);
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Trail a single position through the TP ladder:                   |
+//|   price reaches TP1 -> SL to break-even (entry)                  |
+//|   price reaches TP2 -> SL to TP1                                 |
+//|   price reaches TP3 -> SL to TP2 ... rides the trend.            |
+//| Only ever tightens the stop; never widens it.                    |
+//+------------------------------------------------------------------+
+void TrailPosition(const ulong ticket)
+{
+   if(!PositionSelectByTicket(ticket)) return;
+
+   bool   isBuy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+   double entry = PositionGetDouble(POSITION_PRICE_OPEN);
+   double curSL = PositionGetDouble(POSITION_SL);
+   double curTP = PositionGetDouble(POSITION_TP);
+
+   double ladder[];
+   int n = BuildLadder(isBuy, entry, ladder);
+   if(n <= 0) return;
+
+   //--- Profit-side price (conservative)
+   double price = isBuy ? SymbolInfoDouble(_Symbol, SYMBOL_BID)
+                        : SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+
+   //--- How many consecutive ladder rungs (from nearest) has price passed?
+   int stage = 0;
+   for(int k = 0; k < n; k++)
+   {
+      bool reached = isBuy ? (price >= ladder[k]) : (price <= ladder[k]);
+      if(reached) stage = k + 1;
+      else        break;
+   }
+   if(stage <= 0) return;   // not even TP1 reached yet
+
+   //--- Desired stop: TP1 reached -> break-even; TPk reached -> TP(k-1)
+   double desiredSL = (stage == 1) ? entry : ladder[stage - 2];
+   desiredSL = NormalizeDouble(desiredSL, g_digits);
+
+   //--- Must be protective (tightening only) and respect broker min distance
+   double minDist = MinStopDistance();
+   double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   double eps = g_point * 0.5;
+
+   bool ok = false;
+   if(isBuy)
+      ok = (desiredSL < bid - minDist) && (curSL == 0.0 || desiredSL > curSL + eps);
+   else
+      ok = (desiredSL > ask + minDist) && (curSL == 0.0 || desiredSL < curSL - eps);
+
+   if(!ok) return;
+
+   if(trade.PositionModify(ticket, desiredSL, curTP))
+      Print("TRAIL ticket=", ticket, " stage=", stage,
+            " -> SL=", DoubleToString(desiredSL, g_digits));
+   else
+      Print("TRAIL modify FAILED ticket=", ticket,
+            " ret=", trade.ResultRetcode(), " ", trade.ResultRetcodeDescription());
 }
 
 //+==================================================================+
