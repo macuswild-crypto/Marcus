@@ -4,7 +4,7 @@
 //|        Symbol-Agnostic | Timeframe-Agnostic | Broker-Independent |
 //+------------------------------------------------------------------+
 #property copyright "EA_Sinai"
-#property version   "1.20"
+#property version   "1.30"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -51,6 +51,12 @@ input group "=== Daily 4H Bias Filter ==="
 input bool     InpUseBiasFilter   = true;        // Enable daily 4H bias filter
 input int      InpBiasNewDayHour  = -1;          // New-day hour (server time). -1 = auto-detect day start
 input bool     InpBiasNoTradeDoji = true;        // No trades when the 4H bias candle is a doji (open==close)
+
+input group "=== Strategy Timeframes (fixed - independent of the chart) ==="
+input ENUM_TIMEFRAMES InpBiasTF   = PERIOD_H4;   // Daily bias timeframe
+input ENUM_TIMEFRAMES InpSignalTF = PERIOD_M5;   // Entry / signal timeframe (EMA+RSI+ADX)
+input ENUM_TIMEFRAMES InpStopTF   = PERIOD_M5;   // Stop-loss structure timeframe
+input ENUM_TIMEFRAMES InpTargetTF = PERIOD_M15;  // Take-profit zones timeframe
 
 //+------------------------------------------------------------------+
 //| Global Variables                                                 |
@@ -125,9 +131,9 @@ int OnInit()
    if(g_tickSize <= 0.0) g_tickSize = g_point;
 
    //--- Create indicator handles
-   g_emaHandle = iMA(_Symbol, _Period, InpEmaPeriod, 0, MODE_EMA, PRICE_CLOSE);
-   g_rsiHandle = iRSI(_Symbol, _Period, InpRsiFast, InpRsiPrice);
-   g_adxHandle = iADX(_Symbol, _Period, InpAdxPeriod);
+   g_emaHandle = iMA(_Symbol, InpSignalTF, InpEmaPeriod, 0, MODE_EMA, PRICE_CLOSE);
+   g_rsiHandle = iRSI(_Symbol, InpSignalTF, InpRsiFast, InpRsiPrice);
+   g_adxHandle = iADX(_Symbol, InpSignalTF, InpAdxPeriod);
 
    if(g_emaHandle == INVALID_HANDLE || g_rsiHandle == INVALID_HANDLE || g_adxHandle == INVALID_HANDLE)
    {
@@ -155,9 +161,10 @@ int OnInit()
    UpdateButtonColors();
    UpdateStatusLabel();
 
-   g_lastBarTime = (datetime)iTime(_Symbol, _Period, 0);
+   g_lastBarTime = (datetime)iTime(_Symbol, InpSignalTF, 0);
 
-   Print("=== EA_Sinai Initialized === Symbol=", _Symbol, " TF=", EnumToString((ENUM_TIMEFRAMES)_Period),
+   Print("=== EA_Sinai Initialized === Symbol=", _Symbol, " SignalTF=", EnumToString(InpSignalTF),
+         " BiasTF=", EnumToString(InpBiasTF), " StopTF=", EnumToString(InpStopTF), " TargetTF=", EnumToString(InpTargetTF),
          " Point=", g_point, " StopLevel=", g_stopLevel, " MinLot=", g_minLot,
          " ADXPeriod=", InpAdxPeriod, " ADXThreshold=", DoubleToString(InpAdxThreshold,1),
          " BiasFilter=", (InpUseBiasFilter ? "ON" : "OFF"));
@@ -188,7 +195,7 @@ void OnDeinit(const int reason)
 void OnTick()
 {
    //--- Process only once per new bar (on candle close)
-   datetime currentBarTime = (datetime)iTime(_Symbol, _Period, 0);
+   datetime currentBarTime = (datetime)iTime(_Symbol, InpSignalTF, 0);
    if(currentBarTime == g_lastBarTime)
       return;
 
@@ -210,8 +217,8 @@ void ProcessSignal()
    if(CopyBuffer(g_adxHandle, 0, 0, 4, g_adxBuf) < 2) { Print("WARN: ADX buffer copy failed."); return; }
 
    //--- Price data
-   double closeNow  = iClose(_Symbol, _Period, 1);   // just-closed candle
-   double closePrev = iClose(_Symbol, _Period, 2);   // candle before that
+   double closeNow  = iClose(_Symbol, InpSignalTF, 1);   // just-closed candle
+   double closePrev = iClose(_Symbol, InpSignalTF, 2);   // candle before that
 
    double emaNow  = g_emaBuf[1];
    double emaPrev = g_emaBuf[2];
@@ -335,8 +342,8 @@ int GetDailyBias()
    if(shift < 0)
       return(0);
 
-   double o = iOpen(_Symbol,  PERIOD_H4, shift);
-   double c = iClose(_Symbol, PERIOD_H4, shift);
+   double o = iOpen(_Symbol,  InpBiasTF, shift);
+   double c = iClose(_Symbol, InpBiasTF, shift);
 
    if(o <= 0.0 || c <= 0.0)
       return(0);
@@ -363,10 +370,10 @@ int FindBiasCandleShift()
    {
       for(int i = 1; i <= MAX_H4_SCAN; i++)
       {
-         datetime openT = iTime(_Symbol, PERIOD_H4, i);
+         datetime openT = iTime(_Symbol, InpBiasTF, i);
          if(openT <= 0) break;
 
-         datetime closeT = openT + PeriodSeconds(PERIOD_H4);
+         datetime closeT = openT + PeriodSeconds(InpBiasTF);
          MqlDateTime dt;
          TimeToStruct(closeT, dt);
 
@@ -382,8 +389,8 @@ int FindBiasCandleShift()
    //    day. The bar immediately older than it is the bias candle.
    for(int i = 0; i < MAX_H4_SCAN; i++)
    {
-      datetime tCur   = iTime(_Symbol, PERIOD_H4, i);
-      datetime tOlder = iTime(_Symbol, PERIOD_H4, i + 1);
+      datetime tCur   = iTime(_Symbol, InpBiasTF, i);
+      datetime tOlder = iTime(_Symbol, InpBiasTF, i + 1);
       if(tCur <= 0 || tOlder <= 0) break;
 
       MqlDateTime dCur, dOlder;
@@ -414,6 +421,67 @@ double CalcRsiSignal(const int shift)
 }
 
 //+------------------------------------------------------------------+
+//| Minimum allowed distance (in price) for SL/TP from entry.        |
+//| Respects the broker's stops level AND current spread, plus the   |
+//| user buffer. Works on any symbol/broker.                         |
+//+------------------------------------------------------------------+
+double MinStopDistance()
+{
+   double stopsLvl = (double)g_stopLevel;                 // broker min stop (points)
+   double ask      = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   double bid      = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double spreadPts = (g_point > 0.0) ? (ask - bid) / g_point : 0.0;
+
+   //--- need at least the broker stop level, and never less than the spread
+   double pts = MathMax(stopsLvl, spreadPts) + (double)InpBufferPoints;
+   if(pts < (double)InpBufferPoints) pts = (double)InpBufferPoints;
+
+   return(pts * g_point);
+}
+
+//+------------------------------------------------------------------+
+//| Sanitize an SL or TP price:                                      |
+//|  - forces it onto the correct side of entry                      |
+//|  - ensures it is at least MinStopDistance() away                 |
+//| isSL=true  -> SL (protective side), isSL=false -> TP (target).   |
+//+------------------------------------------------------------------+
+double SanitizeStop(double price, const double entry, const bool isBuy, const bool isSL)
+{
+   double minDist = MinStopDistance();
+
+   if(isSL)
+   {
+      //--- BUY SL must be BELOW entry; SELL SL must be ABOVE entry
+      if(isBuy)
+      {
+         if(price <= 0.0 || price > entry - minDist)
+            price = entry - minDist;
+      }
+      else
+      {
+         if(price <= 0.0 || price < entry + minDist)
+            price = entry + minDist;
+      }
+   }
+   else
+   {
+      //--- BUY TP must be ABOVE entry; SELL TP must be BELOW entry
+      if(isBuy)
+      {
+         if(price <= 0.0 || price < entry + minDist)
+            price = entry + minDist;
+      }
+      else
+      {
+         if(price <= 0.0 || price > entry - minDist)
+            price = entry - minDist;
+      }
+   }
+
+   return(NormalizeDouble(price, g_digits));
+}
+
+//+------------------------------------------------------------------+
 //| Execute the 3 independent trades                                 |
 //+------------------------------------------------------------------+
 void ExecuteTrades(const ENUM_ORDER_TYPE type)
@@ -432,11 +500,16 @@ void ExecuteTrades(const ENUM_ORDER_TYPE type)
       return;
    }
 
-   //--- 2) Identify structural targets (TP zones on M15)
+   //--- SAFETY: make sure SL is on the correct side of entry AND at least the
+   //    broker's minimum stop distance away (prevents "Invalid stops" rejects
+   //    and wrong-side stop losses). Works on any symbol/broker.
+   slPrice = SanitizeStop(slPrice, entryPrice, isBuy, true);
+
+   //--- 2) Identify structural targets (TP zones on the target timeframe)
    double targets[];
    int targetCount = IdentifyTargets(isBuy, entryPrice, targets);
 
-   Print("Target identification: found ", targetCount, " usable targets (after skip).");
+   Print("Target identification: found ", targetCount, " usable targets (nearest, TargetTF).");
 
    //--- 3) Calculate total risk lot, divided equally over 3 trades
    double totalLot = CalcRiskLot(entryPrice, slPrice);
@@ -471,7 +544,9 @@ void ExecuteTrades(const ENUM_ORDER_TYPE type)
          Print("INFO: Trade ", t+1, " missing structural target -> fallback R-multiple TP.");
       }
 
-      tp = NormalizeDouble(ApplyTpBuffer(tp, isBuy), g_digits);
+      //--- Apply buffer, then SAFETY-validate TP (correct side + broker min distance)
+      tp = ApplyTpBuffer(tp, isBuy);
+      tp = SanitizeStop(tp, entryPrice, isBuy, false);
       double slSafe = NormalizeDouble(slPrice, g_digits);
 
       string comment = StringFormat("Sinai_T%d_%s", t+1, EnumToString(currentRiskMode));
@@ -538,10 +613,10 @@ double FindFvgEdge(const bool isBuy)
    //--- scan from the just-closed candle backwards
    for(int i = 1; i <= InpFvgLookback; i++)
    {
-      double hPrev = iHigh(_Symbol, _Period, i + 1); // older
-      double lPrev = iLow(_Symbol,  _Period, i + 1);
-      double hNext = iHigh(_Symbol, _Period, i - 1); // newer
-      double lNext = iLow(_Symbol,  _Period, i - 1);
+      double hPrev = iHigh(_Symbol, InpStopTF, i + 1); // older
+      double lPrev = iLow(_Symbol,  InpStopTF, i + 1);
+      double hNext = iHigh(_Symbol, InpStopTF, i - 1); // newer
+      double lNext = iLow(_Symbol,  InpStopTF, i - 1);
 
       if(isBuy)
       {
@@ -573,12 +648,12 @@ double FindSwing(const bool isBuy)
    //--- 3-bar fractal swing detection within lookback
    for(int i = 2; i <= InpSwingLookback; i++)
    {
-      double h  = iHigh(_Symbol, _Period, i);
-      double l  = iLow(_Symbol,  _Period, i);
-      double hL = iHigh(_Symbol, _Period, i + 1);
-      double hR = iHigh(_Symbol, _Period, i - 1);
-      double lL = iLow(_Symbol,  _Period, i + 1);
-      double lR = iLow(_Symbol,  _Period, i - 1);
+      double h  = iHigh(_Symbol, InpStopTF, i);
+      double l  = iLow(_Symbol,  InpStopTF, i);
+      double hL = iHigh(_Symbol, InpStopTF, i + 1);
+      double hR = iHigh(_Symbol, InpStopTF, i - 1);
+      double lL = iLow(_Symbol,  InpStopTF, i + 1);
+      double lR = iLow(_Symbol,  InpStopTF, i - 1);
 
       if(isBuy)
       {
@@ -597,13 +672,13 @@ double FindSwing(const bool isBuy)
    //--- fallback: extreme of lookback window
    if(isBuy)
    {
-      int idx = iLowest(_Symbol, _Period, MODE_LOW, InpSwingLookback, 1);
-      if(idx >= 0) return(iLow(_Symbol, _Period, idx));
+      int idx = iLowest(_Symbol, InpStopTF, MODE_LOW, InpSwingLookback, 1);
+      if(idx >= 0) return(iLow(_Symbol, InpStopTF, idx));
    }
    else
    {
-      int idx = iHighest(_Symbol, _Period, MODE_HIGH, InpSwingLookback, 1);
-      if(idx >= 0) return(iHigh(_Symbol, _Period, idx));
+      int idx = iHighest(_Symbol, InpStopTF, MODE_HIGH, InpSwingLookback, 1);
+      if(idx >= 0) return(iHigh(_Symbol, InpStopTF, idx));
    }
    return(0.0);
 }
@@ -622,7 +697,7 @@ int IdentifyTargets(const bool isBuy, const double entry, double &outTargets[])
    ArrayResize(raw, 0);
 
    //--- TP zones are computed on M15, independent of the chart timeframe
-   ENUM_TIMEFRAMES tpTf = PERIOD_M15;
+   ENUM_TIMEFRAMES tpTf = InpTargetTF;
 
    //--- Collect swing-based structural targets across the scan range (M15)
    for(int i = 2; i <= InpTargetScan; i++)
