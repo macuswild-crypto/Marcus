@@ -4,7 +4,7 @@
 //|        Symbol-Agnostic | Timeframe-Agnostic | Broker-Independent |
 //+------------------------------------------------------------------+
 #property copyright "EA_Sinai"
-#property version   "1.40"
+#property version   "1.50"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -17,10 +17,11 @@ CTrade trade;
 //+------------------------------------------------------------------+
 enum ENUM_RISK_MODE
 {
-   RISK_LOW    = 0,   // 7% of balance
-   RISK_MEDIUM = 1,   // 7% + 50% of calculated lot
-   RISK_HIGH   = 2,   // 7% + 100% of calculated lot
-   RISK_EDEN   = 3    // 100% of balance
+   RISK_LOW      = 0,   // 7% of balance
+   RISK_MEDIUM   = 1,   // 7% + 50% of calculated lot
+   RISK_HIGH     = 2,   // 7% + 100% of calculated lot
+   RISK_EDEN     = 3,   // 100% of balance
+   RISK_HIGHSAFE = 4    // 7.5% + (100% or 50%) of last batch's profit
 };
 
 //+------------------------------------------------------------------+
@@ -94,6 +95,7 @@ int            g_biasDir         = 0;     // daily 4H bias: +1 buys-only, -1 sel
 #define BTN_MEDIUM  "SINAI_BTN_MEDIUM"
 #define BTN_HIGH    "SINAI_BTN_HIGH"
 #define BTN_EDEN    "SINAI_BTN_EDEN"
+#define BTN_SAFE    "SINAI_BTN_SAFE"
 #define LBL_TITLE   "SINAI_LBL_TITLE"
 #define LBL_STATUS  "SINAI_LBL_STATUS"
 #define LBL_ADX     "SINAI_LBL_ADX"
@@ -820,6 +822,42 @@ double ApplyTpBuffer(const double tp, const bool isBuy)
 }
 
 //+------------------------------------------------------------------+
+//| Combined realized profit of this EA's LAST BATCH (3 trades).      |
+//| Sums profit + swap + commission of the most recent 3 closed       |
+//| positions for this symbol + magic. Returns 0 if none / on error.  |
+//| (Used by the HIGH SAFE risk mode.)                                |
+//+------------------------------------------------------------------+
+double GetLastBatchProfit()
+{
+   //--- look back over a generous window of history
+   datetime from = TimeCurrent() - (datetime)(60 * 60 * 24 * 60); // ~60 days
+   if(!HistorySelect(from, TimeCurrent() + 1))
+      return(0.0);
+
+   int totalDeals = HistoryDealsTotal();
+   int counted    = 0;
+   double sum     = 0.0;
+
+   //--- walk deals newest -> oldest, take the last 3 closing (OUT) deals
+   for(int i = totalDeals - 1; i >= 0 && counted < 3; i--)
+   {
+      ulong ticket = HistoryDealGetTicket(i);
+      if(ticket == 0) continue;
+
+      if(HistoryDealGetString(ticket, DEAL_SYMBOL) != _Symbol) continue;
+      if((ulong)HistoryDealGetInteger(ticket, DEAL_MAGIC) != InpMagicNumber) continue;
+      if(HistoryDealGetInteger(ticket, DEAL_ENTRY) != DEAL_ENTRY_OUT) continue;
+
+      sum += HistoryDealGetDouble(ticket, DEAL_PROFIT)
+           + HistoryDealGetDouble(ticket, DEAL_SWAP)
+           + HistoryDealGetDouble(ticket, DEAL_COMMISSION);
+      counted++;
+   }
+
+   return(sum);
+}
+
+//+------------------------------------------------------------------+
 //| Calculate total risk lot based on risk mode                      |
 //+------------------------------------------------------------------+
 double CalcRiskLot(const double entry, const double sl)
@@ -863,6 +901,29 @@ double CalcRiskLot(const double entry, const double sl)
          //--- 100% of balance as risk exposure
          double edenMoney = balance * 1.00;
          finalLot = edenMoney / (slDistPoints * pointValue);
+         break;
+      }
+      case RISK_HIGHSAFE:
+      {
+         //--- 7.5% of balance + a portion of the LAST BATCH's profit.
+         //    factor = 100% normally, but 50% if the last batch made
+         //    >= 50% of the account (throttle after a big win).
+         //    On a loss/no-history, just use the 7.5% base.
+         double prevProfit = GetLastBatchProfit();
+         double baseMoney  = balance * 0.075;
+         double riskMoney  = baseMoney;
+
+         if(prevProfit > 0.0)
+         {
+            double factor = (prevProfit >= balance * 0.50) ? 0.50 : 1.00;
+            riskMoney = baseMoney + factor * prevProfit;
+         }
+
+         finalLot = riskMoney / (slDistPoints * pointValue);
+
+         Print("HIGH SAFE: prevBatchProfit=", DoubleToString(prevProfit,2),
+               " base(7.5%)=", DoubleToString(baseMoney,2),
+               " riskMoney=", DoubleToString(riskMoney,2));
          break;
       }
    }
@@ -1041,8 +1102,8 @@ void TrailPosition(const ulong ticket)
 //+------------------------------------------------------------------+
 void CreateDashboard()
 {
-   //--- Background panel (room for title + 4 buttons + status + ADX + bias)
-   int panelH = GUI_Y + (BTN_H + BTN_GAP) * 4 + 92;
+   //--- Background panel (room for title + 5 buttons + status + ADX + bias)
+   int panelH = GUI_Y + (BTN_H + BTN_GAP) * 5 + 92;
    CreateRectLabel(PANEL_BG, GUI_X - 8, 8, BTN_W + 16, panelH, CLR_PANEL);
 
    //--- Title
@@ -1050,10 +1111,11 @@ void CreateDashboard()
 
    //--- Buttons (clean vertical spacing)
    int y = GUI_Y;
-   CreateButton(BTN_LOW,    GUI_X, y, BTN_W, BTN_H, "LOW");    y += BTN_H + BTN_GAP;
-   CreateButton(BTN_MEDIUM, GUI_X, y, BTN_W, BTN_H, "MEDIUM"); y += BTN_H + BTN_GAP;
-   CreateButton(BTN_HIGH,   GUI_X, y, BTN_W, BTN_H, "HIGH");   y += BTN_H + BTN_GAP;
-   CreateButton(BTN_EDEN,   GUI_X, y, BTN_W, BTN_H, "EDEN");   y += BTN_H + BTN_GAP;
+   CreateButton(BTN_LOW,    GUI_X, y, BTN_W, BTN_H, "LOW");       y += BTN_H + BTN_GAP;
+   CreateButton(BTN_MEDIUM, GUI_X, y, BTN_W, BTN_H, "MEDIUM");    y += BTN_H + BTN_GAP;
+   CreateButton(BTN_HIGH,   GUI_X, y, BTN_W, BTN_H, "HIGH");      y += BTN_H + BTN_GAP;
+   CreateButton(BTN_SAFE,   GUI_X, y, BTN_W, BTN_H, "HIGH SAFE"); y += BTN_H + BTN_GAP;
+   CreateButton(BTN_EDEN,   GUI_X, y, BTN_W, BTN_H, "EDEN");      y += BTN_H + BTN_GAP;
 
    //--- Status label
    CreateTextLabel(LBL_STATUS, GUI_X, y + 4, "Mode: LOW", clrSilver, 9);
@@ -1072,7 +1134,7 @@ void CreateDashboard()
 //+------------------------------------------------------------------+
 void DeleteDashboard()
 {
-   string names[] = {PANEL_BG, LBL_TITLE, LBL_STATUS, LBL_ADX, LBL_BIAS, BTN_LOW, BTN_MEDIUM, BTN_HIGH, BTN_EDEN};
+   string names[] = {PANEL_BG, LBL_TITLE, LBL_STATUS, LBL_ADX, LBL_BIAS, BTN_LOW, BTN_MEDIUM, BTN_HIGH, BTN_SAFE, BTN_EDEN};
    for(int i = 0; i < ArraySize(names); i++)
       if(ObjectFind(0, names[i]) >= 0)
          ObjectDelete(0, names[i]);
@@ -1144,15 +1206,17 @@ void CreateRectLabel(const string name, const int x, const int y,
 //+------------------------------------------------------------------+
 void UpdateButtonColors()
 {
-   ObjectSetInteger(0, BTN_LOW,    OBJPROP_BGCOLOR, (currentRiskMode == RISK_LOW)    ? CLR_ACTIVE : CLR_INACTIVE);
-   ObjectSetInteger(0, BTN_MEDIUM, OBJPROP_BGCOLOR, (currentRiskMode == RISK_MEDIUM) ? CLR_ACTIVE : CLR_INACTIVE);
-   ObjectSetInteger(0, BTN_HIGH,   OBJPROP_BGCOLOR, (currentRiskMode == RISK_HIGH)   ? CLR_ACTIVE : CLR_INACTIVE);
-   ObjectSetInteger(0, BTN_EDEN,   OBJPROP_BGCOLOR, (currentRiskMode == RISK_EDEN)   ? C'200,40,40' : CLR_INACTIVE);
+   ObjectSetInteger(0, BTN_LOW,    OBJPROP_BGCOLOR, (currentRiskMode == RISK_LOW)      ? CLR_ACTIVE : CLR_INACTIVE);
+   ObjectSetInteger(0, BTN_MEDIUM, OBJPROP_BGCOLOR, (currentRiskMode == RISK_MEDIUM)   ? CLR_ACTIVE : CLR_INACTIVE);
+   ObjectSetInteger(0, BTN_HIGH,   OBJPROP_BGCOLOR, (currentRiskMode == RISK_HIGH)     ? CLR_ACTIVE : CLR_INACTIVE);
+   ObjectSetInteger(0, BTN_SAFE,   OBJPROP_BGCOLOR, (currentRiskMode == RISK_HIGHSAFE) ? C'0,120,160' : CLR_INACTIVE);
+   ObjectSetInteger(0, BTN_EDEN,   OBJPROP_BGCOLOR, (currentRiskMode == RISK_EDEN)     ? C'200,40,40' : CLR_INACTIVE);
 
    //--- reset button states (un-press)
    ObjectSetInteger(0, BTN_LOW,    OBJPROP_STATE, false);
    ObjectSetInteger(0, BTN_MEDIUM, OBJPROP_STATE, false);
    ObjectSetInteger(0, BTN_HIGH,   OBJPROP_STATE, false);
+   ObjectSetInteger(0, BTN_SAFE,   OBJPROP_STATE, false);
    ObjectSetInteger(0, BTN_EDEN,   OBJPROP_STATE, false);
 
    ChartRedraw();
@@ -1166,10 +1230,11 @@ void UpdateStatusLabel()
    string mode = "";
    switch(currentRiskMode)
    {
-      case RISK_LOW:    mode = "LOW (7%)";         break;
-      case RISK_MEDIUM: mode = "MEDIUM (7%+50%)";  break;
-      case RISK_HIGH:   mode = "HIGH (7%+100%)";   break;
-      case RISK_EDEN:   mode = "EDEN (100%)";      break;
+      case RISK_LOW:      mode = "LOW (7%)";          break;
+      case RISK_MEDIUM:   mode = "MEDIUM (7%+50%)";   break;
+      case RISK_HIGH:     mode = "HIGH (7%+100%)";    break;
+      case RISK_HIGHSAFE: mode = "HIGH SAFE (7.5%+profit)"; break;
+      case RISK_EDEN:     mode = "EDEN (100%)";       break;
    }
    ObjectSetString(0, LBL_STATUS, OBJPROP_TEXT, "Mode: " + mode);
    ChartRedraw();
@@ -1215,10 +1280,11 @@ void SetRiskMode(const ENUM_RISK_MODE mode, const string source)
    string name = "";
    switch(mode)
    {
-      case RISK_LOW:    name = "LOW (7%)";               break;
-      case RISK_MEDIUM: name = "MEDIUM (7% + 50% lot)";  break;
-      case RISK_HIGH:   name = "HIGH (7% + 100% lot)";   break;
-      case RISK_EDEN:   name = "EDEN (100% of balance)"; break;
+      case RISK_LOW:      name = "LOW (7%)";                       break;
+      case RISK_MEDIUM:   name = "MEDIUM (7% + 50% lot)";          break;
+      case RISK_HIGH:     name = "HIGH (7% + 100% lot)";           break;
+      case RISK_HIGHSAFE: name = "HIGH SAFE (7.5% + batch profit)"; break;
+      case RISK_EDEN:     name = "EDEN (100% of balance)";         break;
    }
    Print("Risk mode changed via ", source, " -> ", name);
    UpdateButtonColors();
@@ -1230,15 +1296,16 @@ void SetRiskMode(const ENUM_RISK_MODE mode, const string source)
 //+------------------------------------------------------------------+
 void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
 {
-   //--- Keyboard hotkeys: 1=LOW, 2=MEDIUM, 3=HIGH, 4=EDEN
+   //--- Keyboard hotkeys: 1=LOW, 2=MEDIUM, 3=HIGH, 4=EDEN, 5=HIGH SAFE
    if(id == CHARTEVENT_KEYDOWN)
    {
       switch((int)lparam)
       {
-         case 49: case 97:  SetRiskMode(RISK_LOW,    "key 1"); break; // '1' / numpad 1
-         case 50: case 98:  SetRiskMode(RISK_MEDIUM, "key 2"); break; // '2' / numpad 2
-         case 51: case 99:  SetRiskMode(RISK_HIGH,   "key 3"); break; // '3' / numpad 3
-         case 52: case 100: SetRiskMode(RISK_EDEN,   "key 4"); break; // '4' / numpad 4
+         case 49: case 97:  SetRiskMode(RISK_LOW,      "key 1"); break; // '1' / numpad 1
+         case 50: case 98:  SetRiskMode(RISK_MEDIUM,   "key 2"); break; // '2' / numpad 2
+         case 51: case 99:  SetRiskMode(RISK_HIGH,     "key 3"); break; // '3' / numpad 3
+         case 52: case 100: SetRiskMode(RISK_EDEN,     "key 4"); break; // '4' / numpad 4
+         case 53: case 101: SetRiskMode(RISK_HIGHSAFE, "key 5"); break; // '5' / numpad 5
          default: break;
       }
       return;
@@ -1254,6 +1321,8 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
       SetRiskMode(RISK_MEDIUM, "button");
    else if(sparam == BTN_HIGH)
       SetRiskMode(RISK_HIGH, "button");
+   else if(sparam == BTN_SAFE)
+      SetRiskMode(RISK_HIGHSAFE, "button");
    else if(sparam == BTN_EDEN)
       SetRiskMode(RISK_EDEN, "button");
 }
