@@ -546,6 +546,38 @@ def save_state(path: str, state: dict) -> None:
 # ---------------------------------------------------------------------------
 # Main scan
 # ---------------------------------------------------------------------------
+def send_demo(token: str, chat_id: str, dry_run: bool) -> int:
+    """Send two clearly-labelled DUMMY signals so Marcus can confirm the pipe
+    works the moment the bot goes live. These are NOT real trades."""
+    now = datetime.now(timezone.utc)
+    demos = [
+        SignalResult(
+            symbol=WATCHLIST[0], direction="BUY", entry=2345.60, sl=2342.10,
+            tps=[2349.0, 2353.5, 2358.2], adx=31.2, bias_txt="BUYS only",
+            bar_time_utc=now,
+        ),
+        SignalResult(
+            symbol=WATCHLIST[2], direction="SELL", entry=61500.0, sl=61980.0,
+            tps=[60900.0, 60200.0, 59400.0], adx=28.7, bias_txt="SELLS only",
+            bar_time_utc=now,
+        ),
+    ]
+    header = ("🧪 *DUMMY TEST SIGNALS* 🧪\n"
+              "_These are fake examples to confirm the bot is connected. "
+              "Do NOT trade these — real signals look exactly like this._")
+    print("=== Sending DEMO signals ===")
+    if dry_run:
+        print(header)
+        for d in demos:
+            print(build_message(d))
+        return 0
+    ok = send_telegram(token, chat_id, header)
+    for d in demos:
+        ok = send_telegram(token, chat_id, "🧪 " + build_message(d)) and ok
+    print("Demo sent ✓" if ok else "Demo had errors (see above)")
+    return 0 if ok else 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true",
@@ -554,6 +586,9 @@ def main() -> int:
     ap.add_argument("--no-bias", action="store_true", help="Disable 4H bias filter.")
     ap.add_argument("--ignore-freshness", action="store_true",
                     help="Alert even if the signal candle is not recent (testing).")
+    ap.add_argument("--demo", action="store_true",
+                    help="Immediately send 2 clearly-labelled DUMMY signals to "
+                         "confirm Telegram works, then exit.")
     args = ap.parse_args()
 
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
@@ -561,6 +596,9 @@ def main() -> int:
     if not args.dry_run and (not token or not chat_id):
         print("ERROR: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set.", file=sys.stderr)
         return 2
+
+    if args.demo:
+        return send_demo(token, chat_id, args.dry_run)
 
     state = load_state(args.state)
     now_utc = datetime.now(timezone.utc)
