@@ -60,9 +60,13 @@ FRESHNESS_MINUTES = 20
 SAST = timezone(timedelta(hours=2))   # South Africa Standard Time (UTC+2)
 
 # ---------------------------------------------------------------------------
-# Watchlist. The bot scans ALL of these every run automatically - Marcus does
-# NOT pick one. yahoo = Yahoo Finance ticker; point/digits used for the SL/TP
-# buffer and pretty-printing (approximations of typical MT5 values).
+# Watchlist. The bot scans ALL active symbols every run automatically - Marcus
+# does NOT pick one. yahoo = Yahoo Finance ticker; point/digits used for the
+# SL/TP buffer and pretty-printing (approximations of typical MT5 values).
+#
+# ACTIVE_KEYS = the markets actually scanned. Currently trimmed to the
+# best-behaving ones from the 50-day backtest. To scan everything again, add
+# the other keys back into ACTIVE_KEYS.
 # ---------------------------------------------------------------------------
 @dataclass
 class Symbol:
@@ -73,7 +77,7 @@ class Symbol:
     digits: int
 
 
-WATCHLIST = [
+ALL_SYMBOLS = [
     # Metals & crypto
     Symbol("XAUUSD", "GOLD (XAUUSD)",   "GC=F",     0.01,    2),
     Symbol("XAGUSD", "SILVER (XAGUSD)", "SI=F",     0.001,   3),
@@ -92,6 +96,12 @@ WATCHLIST = [
     Symbol("US500", "US 500 (S&P 500)",  "ES=F",    0.1, 1),
     Symbol("US100", "US 100 (Nasdaq)",   "NQ=F",    0.1, 1),
 ]
+
+# Best-behaving markets from the 50-day backtest (selection-biased - past
+# winners are not guaranteed future winners).
+ACTIVE_KEYS = ["XAUUSD", "XAGUSD", "BTCUSD", "USDCHF", "NZDUSD", "GER40"]
+
+WATCHLIST = [s for s in ALL_SYMBOLS if s.key in ACTIVE_KEYS]
 
 
 # ---------------------------------------------------------------------------
