@@ -14,6 +14,7 @@ on:
         options:
           - demo
           - backtest
+          - backtest_me
           - mute
           - unmute
 
@@ -35,12 +36,20 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python sinai_signals/sinai_signals.py --demo
 
-      - name: Post 50-day backtest history
+      - name: Post 50-day backtest history (to group)
         if: ${{ inputs.mode == 'backtest' }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python sinai_signals/backtest.py --post
+        run: python sinai_signals/backtest.py --post --to group
+
+      - name: Post 50-day backtest history (to me personally)
+        if: ${{ inputs.mode == 'backtest_me' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_PERSONAL_CHAT_ID: ${{ secrets.TELEGRAM_PERSONAL_CHAT_ID }}
+        run: python sinai_signals/backtest.py --post --to me
 
       - name: Lock the group chat
         if: ${{ inputs.mode == 'mute' }}

@@ -116,11 +116,11 @@ def simulate(highs, lows, closes, i, entry, sl, ladder, is_buy):
 # Replay one symbol
 # ---------------------------------------------------------------------------
 def backtest_symbol(sym: s.Symbol, use_bias: bool = True):
-    m5 = s.drop_forming(s.fetch(sym.yahoo, "5m", "60d"), 5)
+    m5 = s.drop_forming(s.fetch(sym, "5m", 60), 5)
     if m5.empty or len(m5) < s.EMA_PERIOD + s.RSI_SIGNAL + 10:
         return [], "insufficient M5 data"
-    m15 = s.drop_forming(s.fetch(sym.yahoo, "15m", "60d"), 15)
-    h4 = s.resample_h4(s.fetch(sym.yahoo, "1h", "60d"))
+    m15 = s.drop_forming(s.fetch(sym, "15m", 60), 15)
+    h4 = s.drop_forming(s.fetch(sym, "4h", 60), 240)
     by_date, dates = build_bias_map(h4)
 
     close = m5["Close"]
@@ -246,10 +246,17 @@ def main() -> int:
     ap.add_argument("--max-post", type=int, default=80,
                     help="Max individual history messages to post.")
     ap.add_argument("--no-bias", action="store_true")
+    ap.add_argument("--to", choices=["group", "me"], default="group",
+                    help="Where to post: 'group' (TELEGRAM_CHAT_ID) or "
+                         "'me' (TELEGRAM_PERSONAL_CHAT_ID, your private chat).")
     args = ap.parse_args()
 
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "")
+    if args.to == "me":
+        chat_id = os.environ.get("TELEGRAM_PERSONAL_CHAT_ID", "") \
+            or os.environ.get("TELEGRAM_CHAT_ID", "")
+    else:
+        chat_id = os.environ.get("TELEGRAM_CHAT_ID", "")
     if args.post and (not token or not chat_id):
         print("ERROR: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set.", file=sys.stderr)
         return 2
