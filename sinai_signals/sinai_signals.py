@@ -36,7 +36,12 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 import requests
-import yfinance as yf
+import dukascopy_python as dk
+from dukascopy_python import instruments as ins
+
+# Quiet Dukascopy's per-fetch INFO logging
+import logging
+logging.getLogger("DUKASCRIPT").setLevel(logging.WARNING)
 
 # ---------------------------------------------------------------------------
 # Strategy constants (match EA_Sinai inputs)
@@ -60,45 +65,46 @@ FRESHNESS_MINUTES = 20
 SAST = timezone(timedelta(hours=2))   # South Africa Standard Time (UTC+2)
 
 # ---------------------------------------------------------------------------
-# Watchlist. The bot scans ALL active symbols every run automatically - Marcus
-# does NOT pick one. yahoo = Yahoo Finance ticker; point/digits used for the
-# SL/TP buffer and pretty-printing (approximations of typical MT5 values).
+# Watchlist. The bot scans ALL active symbols every run automatically.
+# Data comes from DUKASCOPY (a real Swiss ECN broker) - spot prices that
+# closely match TradingView / your MT5 broker, NOT Yahoo futures.
+#   duka  = Dukascopy instrument constant name
+#   point/digits = SL/TP buffer + pretty-printing (typical MT5 values)
 #
-# ACTIVE_KEYS = the markets actually scanned. Currently trimmed to the
-# best-behaving ones from the 50-day backtest. To scan everything again, add
-# the other keys back into ACTIVE_KEYS.
+# ACTIVE_KEYS = the markets actually scanned (trimmed to the best-behaving
+# ones from the backtest). Add keys back to scan more markets.
 # ---------------------------------------------------------------------------
 @dataclass
 class Symbol:
     key: str
     name: str
-    yahoo: str
+    duka: str
     point: float
     digits: int
 
 
 ALL_SYMBOLS = [
     # Metals & crypto
-    Symbol("XAUUSD", "GOLD (XAUUSD)",   "GC=F",     0.01,    2),
-    Symbol("XAGUSD", "SILVER (XAGUSD)", "SI=F",     0.001,   3),
-    Symbol("BTCUSD", "BITCOIN (BTCUSD)", "BTC-USD", 1.0,     1),
+    Symbol("XAUUSD", "GOLD (XAUUSD)",    "INSTRUMENT_FX_METALS_XAU_USD", 0.01,    2),
+    Symbol("XAGUSD", "SILVER (XAGUSD)",  "INSTRUMENT_FX_METALS_XAG_USD", 0.001,   3),
+    Symbol("BTCUSD", "BITCOIN (BTCUSD)", "INSTRUMENT_VCCY_BTC_USD",      1.0,     1),
     # 7 FX majors
-    Symbol("EURUSD", "EUR/USD", "EURUSD=X", 0.00001, 5),
-    Symbol("USDJPY", "USD/JPY", "USDJPY=X", 0.001,   3),
-    Symbol("GBPUSD", "GBP/USD", "GBPUSD=X", 0.00001, 5),
-    Symbol("USDCHF", "USD/CHF", "USDCHF=X", 0.00001, 5),
-    Symbol("AUDUSD", "AUD/USD", "AUDUSD=X", 0.00001, 5),
-    Symbol("USDCAD", "USD/CAD", "USDCAD=X", 0.00001, 5),
-    Symbol("NZDUSD", "NZD/USD", "NZDUSD=X", 0.00001, 5),
-    # Indices (futures tickers give near-24h coverage on Yahoo)
-    Symbol("US30",  "US 30 (Dow)",       "YM=F",    1.0, 1),
-    Symbol("GER40", "Germany 40 (DAX)",  "^GDAXI",  0.1, 1),
-    Symbol("US500", "US 500 (S&P 500)",  "ES=F",    0.1, 1),
-    Symbol("US100", "US 100 (Nasdaq)",   "NQ=F",    0.1, 1),
+    Symbol("EURUSD", "EUR/USD", "INSTRUMENT_FX_MAJORS_EUR_USD", 0.00001, 5),
+    Symbol("USDJPY", "USD/JPY", "INSTRUMENT_FX_MAJORS_USD_JPY", 0.001,   3),
+    Symbol("GBPUSD", "GBP/USD", "INSTRUMENT_FX_MAJORS_GBP_USD", 0.00001, 5),
+    Symbol("USDCHF", "USD/CHF", "INSTRUMENT_FX_MAJORS_USD_CHF", 0.00001, 5),
+    Symbol("AUDUSD", "AUD/USD", "INSTRUMENT_FX_MAJORS_AUD_USD", 0.00001, 5),
+    Symbol("USDCAD", "USD/CAD", "INSTRUMENT_FX_MAJORS_USD_CAD", 0.00001, 5),
+    Symbol("NZDUSD", "NZD/USD", "INSTRUMENT_FX_MAJORS_NZD_USD", 0.00001, 5),
+    # Indices (Dukascopy cash indices)
+    Symbol("US30",  "US 30 (Dow)",      "INSTRUMENT_IDX_AMERICA_E_D_J_IND",  1.0, 1),
+    Symbol("GER40", "Germany 40 (DAX)", "INSTRUMENT_IDX_EUROPE_E_DAAX",      0.1, 1),
+    Symbol("US500", "US 500 (S&P 500)", "INSTRUMENT_IDX_AMERICA_E_SANDP_500", 0.1, 1),
+    Symbol("US100", "US 100 (Nasdaq)",  "INSTRUMENT_IDX_AMERICA_E_NQ_100",   0.1, 1),
 ]
 
-# Best-behaving markets from the 50-day backtest (selection-biased - past
-# winners are not guaranteed future winners).
+# Best-behaving markets from the backtest (selection-biased - past winners
+# are not guaranteed future winners).
 ACTIVE_KEYS = ["XAUUSD", "XAGUSD", "BTCUSD", "USDCHF", "NZDUSD", "GER40"]
 
 WATCHLIST = [s for s in ALL_SYMBOLS if s.key in ACTIVE_KEYS]
@@ -153,16 +159,32 @@ def rsi_signal_sma(rsi: pd.Series, period: int) -> pd.Series:
 
 
 # ---------------------------------------------------------------------------
-# Data fetch
+# Data fetch (Dukascopy real broker spot data, UTC-indexed OHLC)
 # ---------------------------------------------------------------------------
-def fetch(ticker: str, interval: str, period: str) -> pd.DataFrame:
-    """Fetch OHLC from Yahoo, normalised to a UTC-indexed OHLC frame."""
-    df = yf.Ticker(ticker).history(period=period, interval=interval, auto_adjust=False)
+_DK_INTERVAL = {
+    "5m": dk.INTERVAL_MIN_5,
+    "15m": dk.INTERVAL_MIN_15,
+    "4h": dk.INTERVAL_HOUR_4,
+}
+
+
+def fetch(sym: "Symbol", interval: str, days: int) -> pd.DataFrame:
+    """Fetch OHLC for a symbol from Dukascopy, normalised to a UTC-indexed
+    Open/High/Low/Close frame. interval in {'5m','15m','4h'}."""
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(days=days)
+    try:
+        df = dk.fetch(getattr(ins, sym.duka), _DK_INTERVAL[interval],
+                      dk.OFFER_SIDE_BID, start, end)
+    except Exception as e:
+        print(f"   Dukascopy fetch failed for {sym.key} {interval}: {e}",
+              file=sys.stderr)
+        return pd.DataFrame()
     if df is None or df.empty:
         return pd.DataFrame()
-    df = df.rename(columns=str.capitalize)
-    keep = [c for c in ["Open", "High", "Low", "Close"] if c in df.columns]
-    df = df[keep].dropna()
+    df = df.rename(columns={"open": "Open", "high": "High",
+                            "low": "Low", "close": "Close"})
+    df = df[["Open", "High", "Low", "Close"]].dropna()
     if df.index.tz is None:
         df.index = df.index.tz_localize("UTC")
     else:
@@ -199,17 +221,6 @@ def val(df: pd.DataFrame, col: str, shift: int):
 #   Bias candle = last completed 4H candle of the previous day.
 #   Day boundary at 00:00 UTC == 02:00 SAST (the broker "2 o'clock" candle).
 # ---------------------------------------------------------------------------
-def resample_h4(h1: pd.DataFrame) -> pd.DataFrame:
-    if h1.empty:
-        return h1
-    o = h1["Open"].resample("4h", origin="start_day", label="left").first()
-    h = h1["High"].resample("4h", origin="start_day", label="left").max()
-    l = h1["Low"].resample("4h", origin="start_day", label="left").min()
-    c = h1["Close"].resample("4h", origin="start_day", label="left").last()
-    out = pd.DataFrame({"Open": o, "High": h, "Low": l, "Close": c}).dropna()
-    return out
-
-
 def daily_bias(h4: pd.DataFrame) -> int:
     """+1 buys only, -1 sells only, 0 none/doji."""
     if h4 is None or h4.empty:
@@ -409,7 +420,7 @@ class SignalResult:
 
 
 def evaluate(sym: Symbol, use_bias: bool = True):
-    m5 = drop_forming(fetch(sym.yahoo, "5m", "5d"), 5)
+    m5 = drop_forming(fetch(sym, "5m", 7), 5)
     if m5.empty or len(m5) < EMA_PERIOD + RSI_SIGNAL + 5:
         return None, "insufficient M5 data"
 
@@ -445,8 +456,8 @@ def evaluate(sym: Symbol, use_bias: bool = True):
     bias_dir = 0
     bias_txt = "off"
     if use_bias:
-        h1 = fetch(sym.yahoo, "1h", "1mo")
-        bias_dir = daily_bias(resample_h4(h1))
+        h4 = fetch(sym, "4h", 30)
+        bias_dir = daily_bias(h4)
         bias_txt = {1: "BUYS only", -1: "SELLS only", 0: "NONE (doji)"}[bias_dir]
         if bias_dir > 0:
             sell = False
@@ -463,7 +474,7 @@ def evaluate(sym: Symbol, use_bias: bool = True):
     sl = calc_stop_loss(m5, is_buy, sym.point)
     sl = sanitize_stop(sl, entry, is_buy, True, sym.point)
 
-    m15 = drop_forming(fetch(sym.yahoo, "15m", "10d"), 15)
+    m15 = drop_forming(fetch(sym, "15m", 12), 15)
     tps = ladder_or_fallback(m15, is_buy, entry, sl) if not m15.empty else \
         ladder_or_fallback(pd.DataFrame(), is_buy, entry, sl)
     # keep only targets on the correct side of entry, then ensure the first
