@@ -511,17 +511,92 @@ def build_message(r: SignalResult) -> str:
 
 
 def send_telegram(token: str, chat_id: str, text: str) -> bool:
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    resp = requests.post(url, json={
+    return tg_call(token, "sendMessage", {
         "chat_id": chat_id,
         "text": text,
         "parse_mode": "Markdown",
         "disable_web_page_preview": True,
-    }, timeout=30)
-    if resp.status_code != 200:
-        print(f"   Telegram error {resp.status_code}: {resp.text}", file=sys.stderr)
-        return False
-    return True
+    }) is not None
+
+
+# ---------------------------------------------------------------------------
+# Telegram group control: lock / unlock who can chat (admin only)
+# ---------------------------------------------------------------------------
+def tg_call(token: str, method: str, payload: dict | None = None):
+    try:
+        resp = requests.post(
+            f"https://api.telegram.org/bot{token}/{method}",
+            json=payload or {}, timeout=30,
+        )
+        data = resp.json()
+    except Exception as e:
+        print(f"   Telegram call '{method}' failed: {e}", file=sys.stderr)
+        return None
+    if not data.get("ok"):
+        print(f"   Telegram '{method}' error: {data.get('description')}", file=sys.stderr)
+        return None
+    return data
+
+
+_CHAT_PERM_KEYS = [
+    "can_send_messages", "can_send_audios", "can_send_documents",
+    "can_send_photos", "can_send_videos", "can_send_video_notes",
+    "can_send_voice_notes", "can_send_polls", "can_send_other_messages",
+    "can_add_web_page_previews",
+]
+
+
+def set_chat_locked(token: str, chat_id: str, locked: bool) -> bool:
+    """locked=True -> only admins can post. locked=False -> everyone can chat."""
+    allow = not locked
+    perms = {k: allow for k in _CHAT_PERM_KEYS}
+    return tg_call(token, "setChatPermissions",
+                   {"chat_id": chat_id, "permissions": perms}) is not None
+
+
+def get_admin_ids(token: str, chat_id: str) -> set:
+    data = tg_call(token, "getChatAdministrators", {"chat_id": chat_id})
+    if not data:
+        return set()
+    return {m["user"]["id"] for m in data["result"] if "user" in m}
+
+
+def process_admin_commands(token: str, chat_id: str, state: dict) -> None:
+    """Check for /mute|/unmute (a.k.a. /lock|/unlock) from a group admin and
+    toggle chat permissions. Runs on each scheduled scan (so up to ~5 min
+    delay - we have no always-on server). The bot must be a group admin with
+    the 'restrict members' right."""
+    offset = int(state.get("_tg_offset", 0))
+    data = tg_call(token, "getUpdates",
+                   {"offset": offset + 1, "timeout": 0, "allowed_updates": ["message"]})
+    if not data:
+        return
+    admins = None
+    last = offset
+    for u in data["result"]:
+        last = max(last, u["update_id"])
+        msg = u.get("message")
+        if not msg or str(msg.get("chat", {}).get("id")) != str(chat_id):
+            continue
+        text = (msg.get("text") or "").strip().lower().split("@")[0]
+        if text not in ("/mute", "/lock", "/lockchat", "/unmute", "/unlock", "/unlockchat"):
+            continue
+        if admins is None:
+            admins = get_admin_ids(token, chat_id)
+        if msg.get("from", {}).get("id") not in admins:
+            send_telegram(token, chat_id, "⛔ Only admins can lock or unlock the chat.")
+            continue
+        lock = text in ("/mute", "/lock", "/lockchat")
+        if set_chat_locked(token, chat_id, lock):
+            send_telegram(token, chat_id,
+                          "🔒 *Chat locked* — only admins can post now."
+                          if lock else
+                          "🔓 *Chat unlocked* — everyone can chat again.")
+        else:
+            send_telegram(token, chat_id,
+                          "⚠️ Couldn't change permissions. Make sure I'm an *admin* "
+                          "with the 'Ban/restrict users' right.")
+    state["_tg_offset"] = last
 
 
 # ---------------------------------------------------------------------------
@@ -589,6 +664,10 @@ def main() -> int:
     ap.add_argument("--demo", action="store_true",
                     help="Immediately send 2 clearly-labelled DUMMY signals to "
                          "confirm Telegram works, then exit.")
+    ap.add_argument("--mute", action="store_true",
+                    help="Lock the group chat now (only admins can post).")
+    ap.add_argument("--unmute", action="store_true",
+                    help="Unlock the group chat now (everyone can chat).")
     args = ap.parse_args()
 
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
@@ -597,12 +676,30 @@ def main() -> int:
         print("ERROR: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set.", file=sys.stderr)
         return 2
 
+    if args.mute or args.unmute:
+        lock = args.mute
+        if set_chat_locked(token, chat_id, lock):
+            send_telegram(token, chat_id,
+                          "🔒 *Chat locked* — only admins can post now." if lock
+                          else "🔓 *Chat unlocked* — everyone can chat again.")
+            print("Chat locked." if lock else "Chat unlocked.")
+            return 0
+        print("Failed - is the bot an admin with restrict rights?", file=sys.stderr)
+        return 1
+
     if args.demo:
         return send_demo(token, chat_id, args.dry_run)
 
     state = load_state(args.state)
     now_utc = datetime.now(timezone.utc)
     found = 0
+
+    # Pick up any /mute or /unmute commands typed in the group since last run
+    if not args.dry_run and token and chat_id:
+        try:
+            process_admin_commands(token, chat_id, state)
+        except Exception as e:
+            print(f"admin-command check failed: {e}", file=sys.stderr)
 
     print(f"=== Sinai Signals scan @ {now_utc.isoformat()} "
           f"({'DRY RUN' if args.dry_run else 'LIVE'}) ===")

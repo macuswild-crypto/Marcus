@@ -14,6 +14,8 @@ on:
         options:
           - demo
           - backtest
+          - mute
+          - unmute
 
 jobs:
   run:
@@ -39,3 +41,17 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python sinai_signals/backtest.py --post
+
+      - name: Lock the group chat
+        if: ${{ inputs.mode == 'mute' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python sinai_signals/sinai_signals.py --mute
+
+      - name: Unlock the group chat
+        if: ${{ inputs.mode == 'unmute' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python sinai_signals/sinai_signals.py --unmute

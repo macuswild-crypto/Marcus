@@ -196,14 +196,22 @@ def fmt_trade_msg(tr: Trade) -> str:
     arrow = "🟢" if tr.direction == "BUY" else "🔴"
     sast = tr.time_utc.replace(tzinfo=timezone.utc).astimezone(s.SAST)
     emoji = {"WIN": "✅", "LOSS": "❌", "BREAKEVEN": "➖", "OPEN": "⏳"}[tr.outcome]
-    return (
-        f"📜 *[BACKTEST]* {arrow} {tr.direction} — *{tr.symbol.name}*\n"
-        f"🕒 {sast.strftime('%Y-%m-%d %H:%M')} SAST (this already happened)\n"
-        f"Entry `{s.fmt(tr.entry, d)}`  |  SL `{s.fmt(tr.sl, d)}`\n"
-        f"TPs hit: {tr.tps_hit}/{len(tr.tps)}  |  Result: {emoji} *{tr.outcome}*  "
-        f"({tr.r_multiple:+.2f}R)\n"
-        f"_Simulated on public data — not a real fill._"
-    )
+    lines = [
+        f"📜 *[BACKTEST]* {arrow} {tr.direction} — *{tr.symbol.name}*",
+        f"🗓 {sast.strftime('%a %d %b %Y · %H:%M')} SAST (this already happened)",
+        f"Result: {emoji} *{tr.outcome}*  ({tr.r_multiple:+.2f}R)",
+        f"Entry `{s.fmt(tr.entry, d)}`  ·  SL `{s.fmt(tr.sl, d)}`",
+        "Take-profits:",
+    ]
+    if tr.tps:
+        for idx, tp in enumerate(tr.tps, 1):
+            hit = idx <= tr.tps_hit
+            mark = "✅ hit" if hit else "❌ not reached"
+            lines.append(f"   • TP{idx} `{s.fmt(tp, d)}` — {mark}")
+    else:
+        lines.append("   • (no structural targets found)")
+    lines.append("_Simulated on public data — not a real fill._")
+    return "\n".join(lines)
 
 
 def summarise(all_trades):
