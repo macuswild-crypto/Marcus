@@ -1,0 +1,57 @@
+name: Sinai Tools (manual)
+
+# Manual helpers you run from the Actions tab:
+#   * demo     -> immediately sends 2 dummy test signals to your group
+#   * backtest -> posts the last 50 days of historical signals + a summary
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "What to run"
+        required: true
+        default: "demo"
+        type: choice
+        options:
+          - demo
+          - backtest
+          - mute
+          - unmute
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r sinai_signals/requirements.txt
+
+      - name: Send demo signals
+        if: ${{ inputs.mode == 'demo' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python sinai_signals/sinai_signals.py --demo
+
+      - name: Post 50-day backtest history
+        if: ${{ inputs.mode == 'backtest' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python sinai_signals/backtest.py --post
+
+      - name: Lock the group chat
+        if: ${{ inputs.mode == 'mute' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python sinai_signals/sinai_signals.py --mute
+
+      - name: Unlock the group chat
+        if: ${{ inputs.mode == 'unmute' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python sinai_signals/sinai_signals.py --unmute

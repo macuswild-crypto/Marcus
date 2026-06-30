@@ -1,0 +1,54 @@
+name: Sinai Signals
+
+# Scans the full watchlist and sends Telegram alerts on fresh signals.
+# Runs FREE on GitHub's servers - no PC and no VPS needed.
+on:
+  schedule:
+    # Every 5 minutes. NOTE: GitHub cron is "best effort" and can lag a few
+    # minutes under load - fine for alerts, not tick-perfect.
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}   # lets you run it manually from the Actions tab
+
+concurrency:
+  group: sinai-signals
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r sinai_signals/requirements.txt
+
+      # Restore the dedup state so the same candle's signal isn't re-sent.
+      - name: Restore signal state
+        uses: actions/cache/restore@v4
+        with:
+          path: sinai_signals/state.json
+          key: sinai-state-${{ github.run_id }}
+          restore-keys: |
+            sinai-state-
+
+      - name: Run scanner
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python sinai_signals/sinai_signals.py --state sinai_signals/state.json
+
+      # Save the updated state for the next run.
+      - name: Save signal state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: sinai_signals/state.json
+          key: sinai-state-${{ github.run_id }}
