@@ -165,6 +165,15 @@ BACKTEST_DAYS=170 SIM_TIMEFRAME=1h python -m bot.backtest
 It prints a day-by-day won/lost breakdown plus a summary (win rate, days
 won/lost, TP1/TP2/TP3 hit counts, total R).
 
+### See the history in Telegram
+Run the **Marcus History** workflow from the Actions tab (pick how many days),
+and it posts every backtested trade — entry, stop, all 3 TPs and the outcome —
+into your Telegram chat so you can scroll through them. Locally:
+
+```bash
+BACKTEST_DAYS=30 BACKTEST_SEND_TELEGRAM=true python -m bot.backtest
+```
+
 > **Read results with care.** This uses free Yahoo data (gold/silver = futures,
 > not your broker's spot), can't know intrabar order (a single candle that spans
 > both a TP and the stop is scored as a stop = worst case), and ignores

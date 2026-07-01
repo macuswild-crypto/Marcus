@@ -25,11 +25,13 @@ and results are indicative, not exact. Short windows also give very few trades.
 from __future__ import annotations
 
 import os
+import time
 from collections import defaultdict
 
 import pandas as pd
 
 from . import data, levels, strategy
+from .notify import send_telegram
 
 _TF_DELTA = {"15m": 15, "30m": 30, "60m": 60, "1h": 60, "90m": 90, "1d": 1440}
 
@@ -283,6 +285,106 @@ def _print_report(all_results, days, tf):
     print("\nR = multiples of the stop-loss risk. Each signal = 3 equal trades.")
 
 
+def _stats(all_results):
+    by_day = defaultdict(list)
+    for r in all_results:
+        by_day[r["date"]].append(r)
+    wins = sum(1 for r in all_results if r["net_r"] > 0)
+    losses = sum(1 for r in all_results if r["net_r"] < 0)
+    decided = wins + losses
+    total_r = sum(r["net_r"] for r in all_results)
+    won_days = sum(1 for d in by_day if sum(x["net_r"] for x in by_day[d]) > 0)
+    lost_days = sum(1 for d in by_day if sum(x["net_r"] for x in by_day[d]) < 0)
+    win_rate = (wins / decided * 100) if decided else 0.0
+    return {
+        "wins": wins, "losses": losses, "total_r": total_r,
+        "won_days": won_days, "lost_days": lost_days, "win_rate": win_rate,
+    }
+
+
+def _fmt_history_trade(n, r):
+    """One Telegram message describing a single backtested trade."""
+    e = abs(r["entry"])
+    dp = 2 if e >= 100 else (3 if e >= 10 else (4 if e >= 1 else 5))
+    side = "\U0001F7E2" if r["direction"] == "BUY" else "\U0001F534"
+    res = "\u2705 WON" if r["net_r"] > 0 else ("\u274C LOST" if r["net_r"] < 0 else "\u2796 FLAT")
+    oc_map = {"TP": "\u2705", "SL": "\U0001F6D1", "BE": "\U0001F7E6", "OPEN": "\u23F3"}
+    tps = "   ".join(
+        f"TP{i+1} {tp:.{dp}f} {oc_map.get(oc, oc)}"
+        for i, (tp, oc) in enumerate(zip(r["tps"], r["outcomes"]))
+    )
+    return (
+        f"{side} <b>#{n} {r['symbol']} {r['direction']}</b>  —  {res} ({r['net_r']:+.2f}R)\n"
+        f"{r['time']} UTC\n"
+        f"Entry {r['entry']:.{dp}f}   |   SL {r['stop']:.{dp}f}\n"
+        f"{tps}"
+    )
+
+
+def send_history_to_telegram(all_results, days):
+    """Post the backtested trade history to Telegram, oldest first."""
+    all_results.sort(key=lambda r: r["time"])
+    s = _stats(all_results)
+
+    send_telegram(
+        f"\U0001F4DC <b>Marcus trade history — last {days} days</b>\n"
+        f"{len(all_results)} trades · {s['wins']}W / {s['losses']}L · "
+        f"win rate {s['win_rate']:.0f}% · total {s['total_r']:+.2f}R\n"
+        f"\u26A0\uFE0F Simulated on free data (gold/silver = futures) — indicative only."
+    )
+    time.sleep(0.4)
+
+    for n, r in enumerate(all_results, start=1):
+        send_telegram(_fmt_history_trade(n, r))
+        time.sleep(0.4)
+
+    send_telegram(
+        f"\u2705 End of history — {len(all_results)} trades, "
+        f"{s['win_rate']:.0f}% win rate, {s['total_r']:+.2f}R total. "
+        f"Scroll up to review each one."
+    )
+
+
+def write_history_markdown(all_results, days, path, tf):
+    """Write a Markdown table of every backtested trade (date/hour/minute)."""
+    all_results.sort(key=lambda r: r["time"])
+    s = _stats(all_results)
+
+    lines = [
+        "# Marcus — Simulated Trade History",
+        "",
+        f"_Last {days} days · signal timeframe {tf} · 15m targets · 4H bias._  ",
+        "_Simulated on free Yahoo data (gold/silver = futures) — indicative only, "
+        "not your broker's exact fills._",
+        "",
+        f"**{len(all_results)} trades · {s['wins']} wins / {s['losses']} losses · "
+        f"{s['win_rate']:.0f}% win rate · {s['total_r']:+.2f}R total**",
+        "",
+        "Each signal = 3 trades (same entry & stop, one per target). "
+        "Outcome shows TP1/TP2/TP3 as `TP` (hit), `SL` (stopped), `BE` (breakeven), `OPEN`.",
+        "",
+        "| # | Date | Time (UTC) | Symbol | Dir | Entry | Stop | TP1 | TP2 | TP3 | Outcome | Net R |",
+        "|---|------|-----------|--------|-----|-------|------|-----|-----|-----|---------|-------|",
+    ]
+
+    for n, r in enumerate(all_results, start=1):
+        e = abs(r["entry"])
+        dp = 2 if e >= 100 else (3 if e >= 10 else (4 if e >= 1 else 5))
+        date, t = r["time"].split(" ")
+        oc = "/".join(r["outcomes"])
+        res = "✅WIN" if r["net_r"] > 0 else ("❌LOSS" if r["net_r"] < 0 else "➖FLAT")
+        tp = r["tps"]
+        lines.append(
+            f"| {n} | {date} | {t} | {r['symbol']} | {r['direction']} | "
+            f"{r['entry']:.{dp}f} | {r['stop']:.{dp}f} | "
+            f"{tp[0]:.{dp}f} | {tp[1]:.{dp}f} | {tp[2]:.{dp}f} | "
+            f"{res} ({oc}) | {r['net_r']:+.2f} |"
+        )
+
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
 def main():
     days = int(os.environ.get("BACKTEST_DAYS", "10"))
     tf = os.environ.get("SIGNAL_TIMEFRAME", "5m").strip()
@@ -303,6 +405,25 @@ def main():
 
     _print_report(all_results, days, tf)
     print(f"(signal {tf} | targets {target_tf} | outcome {sim_tf})")
+
+    # Optionally write a Markdown history file (date/hour/minute per trade).
+    md_path = os.environ.get("BACKTEST_WRITE_MD", "").strip()
+    if md_path and all_results:
+        write_history_markdown(all_results, days, md_path, tf)
+        print(f"Wrote trade history to {md_path}")
+
+    # Optionally post the trade history to Telegram so it can be scrolled.
+    send = os.environ.get("BACKTEST_SEND_TELEGRAM", "").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+    if send and all_results:
+        send_history_to_telegram(all_results, days)
+        print(f"Sent {len(all_results)} history messages to Telegram.")
+    elif send:
+        send_telegram(
+            f"\U0001F4DC Marcus history — no trades found in the last {days} days "
+            f"on the {tf} timeframe."
+        )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,43 @@
+name: Marcus History
+
+# Manually post the backtested trade history to Telegram so you can scroll
+# through past setups (entry, stop, 3 take profits, outcome). Run it from the
+# Actions tab with "Run workflow" and pick how many days back to show.
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "How many days of history to send"
+        type: string
+        default: "30"
+
+permissions:
+  contents: read
+
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Send history to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BACKTEST_SEND_TELEGRAM: "true"
+          BACKTEST_DAYS: ${{ github.event.inputs.days }}
+          SIGNAL_TIMEFRAME: "5m"
+          TARGET_TIMEFRAME: "15m"
+          SIM_TIMEFRAME: "5m"
+        run: python -m bot.backtest
