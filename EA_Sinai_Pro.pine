@@ -1,0 +1,116 @@
+//@version=5
+// =====================================================================
+// EA Sinai Pro - Filtered (1-2 trades/day)
+// TradingView backtest port of EA_Sinai.mq5 with quality filters
+// + trade management aimed at high win rate and profitability.
+//
+// HOW TO USE:
+//   1. Pine Editor -> paste -> Add to chart
+//   2. Recommended: 15-minute chart with the 4H (240) trend filter
+//   3. Strategy Tester -> read Percent Profitable, Profit Factor, Max Drawdown
+//   4. Test XAUUSD (Gold), US30, GER40 separately - tune one input at a time
+// =====================================================================
+strategy("EA Sinai Pro - Filtered (1-2/day)", overlay=true, initial_capital=200,
+     default_qty_type=strategy.percent_of_equity, default_qty_value=2,
+     commission_type=strategy.commission.percent, commission_value=0.02,
+     slippage=3, pyramiding=0, calc_on_every_tick=false)
+
+// ===== Entry core (original EA logic) =====
+emaPeriod = input.int(200, "EMA Period",        group="Entry")
+rsiFast   = input.int(8,   "RSI Fast",          group="Entry")
+rsiSignal = input.int(14,  "RSI Signal SMA",    group="Entry")
+
+// ===== Quality filters (create the 1-2/day, high win-rate behaviour) =====
+useHTF   = input.bool(true,        "Higher-TF trend filter",    group="Filters")
+htfTF    = input.timeframe("240",  "Higher timeframe",          group="Filters")
+useADX   = input.bool(true,        "ADX trend-strength filter", group="Filters")
+adxLen   = input.int(14,           "ADX length",                group="Filters")
+adxMin   = input.float(25,         "ADX minimum",               group="Filters")
+useSess  = input.bool(true,        "Session filter",            group="Filters")
+sessTime = input.session("0700-2000", "Active session",         group="Filters")
+maxTrades= input.int(2,            "Max trades per day",        group="Filters")
+
+// ===== Risk / management =====
+atrLen   = input.int(14,    "ATR length",             group="Management")
+slATR    = input.float(1.5, "SL = ATR x",             group="Management")
+tp1ATR   = input.float(1.5, "TP1 = ATR x",            group="Management")
+tp1Pct   = input.int(50,    "TP1 close %",            group="Management")
+useBE    = input.bool(true, "Break-even after TP1",   group="Management")
+useTrail = input.bool(true, "Trail runner after TP1", group="Management")
+trailATR = input.float(2.0, "Trail = ATR x",          group="Management")
+
+// ===== Indicators =====
+ema = ta.ema(close, emaPeriod)
+rsi = ta.rsi(close, rsiFast)
+sig = ta.sma(rsi, rsiSignal)
+atr = ta.atr(atrLen)
+[dip, dim, adx] = ta.dmi(adxLen, adxLen)
+
+htfClose = request.security(syminfo.tickerid, htfTF, close, lookahead=barmerge.lookahead_off)
+htfEma   = request.security(syminfo.tickerid, htfTF, ta.ema(close, emaPeriod), lookahead=barmerge.lookahead_off)
+htfUp    = htfClose > htfEma
+htfDn    = htfClose < htfEma
+
+inSess = not useSess or not na(time(timeframe.period, sessTime))
+adxOK  = not useADX or adx >= adxMin
+
+// trades-per-day counter
+var int tradesToday = 0
+if ta.change(time("D"))
+    tradesToday := 0
+underLimit = tradesToday < maxTrades
+
+// ===== Same-bar crossover (strict, like the EA) =====
+pUp = close[1] <= ema[1] and close > ema
+pDn = close[1] >= ema[1] and close < ema
+rUp = rsi[1]   <= sig[1] and rsi   > sig
+rDn = rsi[1]   >= sig[1] and rsi   < sig
+
+buySig  = pUp and rUp and close > ema and rsi > sig and (not useHTF or htfUp) and adxOK and inSess and underLimit
+sellSig = pDn and rDn and close < ema and rsi < sig and (not useHTF or htfDn) and adxOK and inSess and underLimit
+
+// ===== Execution + management =====
+var float entryPx = na
+var float curSL   = na
+var bool  tp1done = false
+flat = strategy.position_size == 0
+
+if buySig and flat
+    strategy.entry("L", strategy.long)
+    entryPx := close
+    curSL   := close - atr * slATR
+    tp1done := false
+    tradesToday += 1
+
+if sellSig and flat
+    strategy.entry("S", strategy.short)
+    entryPx := close
+    curSL   := close + atr * slATR
+    tp1done := false
+    tradesToday += 1
+
+if strategy.position_size > 0
+    tp1 = entryPx + atr * tp1ATR
+    if high >= tp1 and not tp1done
+        tp1done := true
+        if useBE
+            curSL := math.max(curSL, entryPx)
+    if tp1done and useTrail
+        curSL := math.max(curSL, close - atr * trailATR)
+    strategy.exit("L_TP1", "L", qty_percent=tp1Pct, limit=tp1, stop=curSL)
+    strategy.exit("L_RUN", "L", stop=curSL)
+
+if strategy.position_size < 0
+    tp1 = entryPx - atr * tp1ATR
+    if low <= tp1 and not tp1done
+        tp1done := true
+        if useBE
+            curSL := math.min(curSL, entryPx)
+    if tp1done and useTrail
+        curSL := math.min(curSL, close + atr * trailATR)
+    strategy.exit("S_TP1", "S", qty_percent=tp1Pct, limit=tp1, stop=curSL)
+    strategy.exit("S_RUN", "S", stop=curSL)
+
+plot(ema, "EMA 200", color.orange)
+plotshape(buySig,  "Buy",  shape.triangleup,   location.belowbar, color.new(color.green,0), size=size.tiny)
+plotshape(sellSig, "Sell", shape.triangledown, location.abovebar, color.new(color.red,0),   size=size.tiny)
